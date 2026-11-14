@@ -7,7 +7,7 @@ import { api, ApiError, type RunRecord } from "@/api/client";
 import { useBackend } from "@/api/state";
 import type { CanonicalWorkflow } from "@/api/contracts.generated";
 import { Link } from "@/lib/navigation";
-import { ApiFeedback } from "./ApiFeedback";
+import { ApiFeedback, isWorkflowReview } from "./ApiFeedback";
 import { parseRunInputs, eventOnly } from "./run-inputs";
 
 export function RunWorkflowDialog({ workflow, onClose, onStarted, beforeRun, autoStart = false }: { workflow: CanonicalWorkflow; onClose: () => void; onStarted?: (run: RunRecord) => void; beforeRun?: () => Promise<void>; autoStart?: boolean }) {
@@ -56,7 +56,7 @@ export function RunWorkflowDialog({ workflow, onClose, onStarted, beforeRun, aut
         <button type="submit" disabled={busy || !!blocker} className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-40">{busy ? "Submitting…" : "Start run"}</button>
       </form>}
       <ApiFeedback error={error} />
-      {error instanceof ApiError && error.error.error_code === "WORKFLOW_APPROVAL_REQUIRED" && <div role="status" className="space-y-3 text-sm"><p>Awaiting approval. An authorized reviewer must approve this workflow.</p>{backend.can("workflow.approve") && <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={() => { if(submitting.current)return; submitting.current=true;setBusy(true);void api.request("approve_workflow", {workflow_id:workflow.workflow_id,workflow_version:workflow.version,action:"approve"}).then(async()=>{submitting.current=false;await submit();}).catch(caught=>setError(caught instanceof Error?caught:new Error("Approval could not be confirmed."))).finally(()=>{submitting.current=false;setBusy(false);}); }}>Approve workflow</button>}</div>}
+      {isWorkflowReview(error) && <div role="status" className="space-y-3 text-sm"><p>An authorized reviewer must review this workflow’s explicit pre-execution policy.</p>{backend.can("workflow.approve") && <button type="button" disabled={busy} className="rounded-lg border px-3 py-2" onClick={() => { if(submitting.current)return; submitting.current=true;setBusy(true);void api.request("approve_workflow", {workflow_id:workflow.workflow_id,workflow_version:workflow.version,action:"approve"}).then(async()=>{submitting.current=false;await submit();}).catch(caught=>setError(caught instanceof Error?caught:new Error("Approval could not be confirmed."))).finally(()=>{submitting.current=false;setBusy(false);}); }}>Review workflow</button>}</div>}
       {run && <p role="status" className="text-sm">Run {run.run_id} · {run.status}. <Link to="/app/runs" search={{ run: run.run_id }} className="text-primary underline">View run details</Link></p>}
       <button type="button" disabled={busy} onClick={onClose} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-40">{run ? "Close" : "Cancel"}</button>
     </DialogContent>

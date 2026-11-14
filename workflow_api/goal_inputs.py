@@ -89,6 +89,16 @@ def bind_internal(actions,contracts,context,connectors,tool_id,request_key):
             if action.get('capability_id')=='content.prepare' and binding.get('kind')=='context' and binding.get('target')==['data'] and binding.get('path')==[binding.get('key')]:
                 value=context['validated_context'].get(binding.get('key'))
                 if isinstance(value,dict) and binding['key'] not in value:binding['path']=[]
+            from .action_bindings import normalize_context_path,field_schema
+            from runtime.service import RuntimeFailure
+            try:target_schema=field_schema(contracts.get(action.get('capability_id'),{}).get('input_schema',{}),binding.get('target',[]))
+            except RuntimeFailure:target_schema=None
+            repaired=normalize_context_path(binding,context,target_schema=target_schema) if target_schema else None
+            if repaired:
+                field=f"action_plan.actions[{actions.index(action)}].bindings[{len(cleaned)}].path"
+                record=dict(field=field,applied=True,correction='Removed a redundant namespace wrapper; the exact supplied key and value are unchanged.',**repaired)
+                if record not in context['validated_context'].setdefault('binding_path_repairs',[]):
+                    context['validated_context']['binding_path_repairs'].append(record)
             cleaned.append(binding)
         action['bindings']=cleaned
     for action in actions:

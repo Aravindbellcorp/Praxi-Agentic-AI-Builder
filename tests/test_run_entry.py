@@ -37,7 +37,7 @@ def approve(s,w,a):
 def test_run_checks_draft_and_waits_for_real_human_approval(run_context):
     s,w,a,r=run_context
     with pytest.raises(ApiFailure) as error:start(s,r,a)
-    assert error.value.code=='WORKFLOW_APPROVAL_REQUIRED'
+    assert error.value.code=='WORKFLOW_REVIEW_REQUIRED'
     document=get(s,w,a);assert document['status']=='validated'
     assert document['metadata']['validation_report']['ready']
     assert 'approved_by' not in document['metadata'];assert count(s)==0
@@ -114,7 +114,7 @@ def test_repeated_pending_clicks_cannot_repeat_a_fast_completed_run(run_context)
     s,w,a,r=run_context;second={**r,'idempotency_key':'second_click_before_review'}
     for request in (r,second):
         with pytest.raises(ApiFailure) as pending:start(s,request,a)
-        assert pending.value.code=='WORKFLOW_APPROVAL_REQUIRED'
+        assert pending.value.code=='WORKFLOW_REVIEW_REQUIRED'
     approve(s,w,a);resumed=resume_pending(s,w['workflow_id'],w['version'],a)
     assert len({run['run_id'] for run in resumed})==1 and count(s)==1
     first=resumed[0];assert s.runtime_runner.advance(first['run_id'],a)['status']=='completed'
@@ -132,7 +132,7 @@ def test_http_run_waits_and_human_approval_resumes_once(run_context):
         session=client.get('/session');client.cookies.set(COOKIE,session.cookies[COOKIE],path='/')
         pending=client.post('/workflows/'+w['workflow_id']+'/execute',json=r)
         assert pending.status_code==409,pending.text
-        assert pending.json()['data']['error']['error_code']=='WORKFLOW_APPROVAL_REQUIRED'
+        assert pending.json()['data']['error']['error_code']=='WORKFLOW_REVIEW_REQUIRED'
         assert count(s)==0
         approval=dict(request_id='http_human_review',operation='approve_workflow',idempotency_key='http_human_review_key',payload=dict(workflow_id=w['workflow_id'],workflow_version=w['version'],action='approve'))
         accepted=client.post('/workflows/'+w['workflow_id']+'/approve',json=approval)
@@ -153,7 +153,7 @@ def test_changed_semantically_reviewed_configuration_requires_fresh_checks(run_c
     s.planner.provider.review_requirements=lambda *_:dict(issues=[],covered_requirements=['Complete the defined steps.'])
     with s.store.transaction() as db:s.store.put(db,a['subject']['workspace_id'],w)
     with pytest.raises(ApiFailure) as pending:start(s,r,a)
-    assert pending.value.code=='WORKFLOW_APPROVAL_REQUIRED'
+    assert pending.value.code=='WORKFLOW_REVIEW_REQUIRED'
     changed=get(s,w,a);assert changed['metadata']['validation_report']['model_assessment'] is not None
     changed['nodes'][-1]['label']='Changed after semantic review'
     with s.store.transaction() as db:s.store.put(db,a['subject']['workspace_id'],changed)
@@ -169,7 +169,7 @@ def test_display_title_does_not_change_the_executable_revision(run_context):
     s,w,a,r=run_context
     rename(s,a,w['workflow_id'],dict(name='Renamed workflow',expected_name=w['name']))
     with pytest.raises(ApiFailure) as pending:start(s,r,a)
-    assert pending.value.code=='WORKFLOW_APPROVAL_REQUIRED'
+    assert pending.value.code=='WORKFLOW_REVIEW_REQUIRED'
     rename(s,a,w['workflow_id'],dict(name='Another display title',expected_name='Renamed workflow'))
     assert get(s,w,a)['name']==w['name']
     approve(s,w,a);resumed=resume_pending(s,w['workflow_id'],w['version'],a)
@@ -177,3 +177,24 @@ def test_display_title_does_not_change_the_executable_revision(run_context):
     assert start(s,r,a)['run_id']==resumed[0]['run_id']
     assert s.runtime_runner.advance(resumed[0]['run_id'],a)['status']=='completed'
     assert count(s)==1
+
+
+def test_read_only_run_starts_without_workflow_approval(run_context):
+ s,w,a,r=run_context;w['execution_policy']['requires_review_before_execution']=False
+ with s.store.transaction() as db:s.store.put(db,a['subject']['workspace_id'],w)
+ first=start(s,r,a);assert first['status']=='queued'
+ assert get(s,w,a)['status']=='validated' and 'approved_by' not in get(s,w,a)['metadata']
+ second=start(s,{**r,'idempotency_key':'second_direct_click'},a);assert second['run_id']==first['run_id']
+ assert s.runtime_runner.advance(first['run_id'],a)['status']=='completed'
+ assert start(s,r,a)['run_id']==first['run_id'] and count(s)==1
+
+
+def test_direct_run_digest_and_owner_attestation_are_not_client_authority(run_context):
+ s,w,a,r=run_context;w['execution_policy']['requires_review_before_execution']=False
+ with s.store.transaction() as db:s.store.put(db,a['subject']['workspace_id'],w)
+ first=start(s,r,a)
+ changed=get(s,w,a);changed['nodes'][-1]['label']='Changed after queue'
+ with s.store.transaction() as db:s.store.put(db,a['subject']['workspace_id'],changed)
+ assert s.runtime_runner.advance(first['run_id'],a)['status'] in ('blocked','failed')
+ foreign=deepcopy(a);foreign['subject']['workspace_id']='foreign'
+ with pytest.raises(ApiFailure):start(s,r,foreign)

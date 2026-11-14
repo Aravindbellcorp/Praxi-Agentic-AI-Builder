@@ -62,4 +62,4 @@ class GoogleAPI:
         check_execution()
         return self.transport.request(method, self.HOSTS[provider] + '/' + path,
             {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'Content-Type': 'application/json'},
-            body, timeout=min(30, remaining))
+            body, timeout=min(120, remaining))

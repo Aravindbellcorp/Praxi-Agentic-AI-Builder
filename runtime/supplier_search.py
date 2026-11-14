@@ -109,13 +109,21 @@ class SupplierSearchConnector(Connector):
             remaining=deadline-time.monotonic()
             if remaining<2:break
             try:
-                with self.search_lock:
-                    pause=max(0,self.next_search-time.monotonic())
-                    if pause>remaining-1:break
-                    if pause:time.sleep(pause)
-                    type(self).next_search=time.monotonic()+1
-                    with DDGS(timeout=min(6,max(1,int(deadline-time.monotonic())))) as search:
-                        raw=search.text(inputs['query'],region=inputs['region'],max_results=inputs['max_results'],backend=backend)
+                from runtime.execution_control import guarded_call, check_execution
+                check_execution()
+                def attempt(backend=backend):
+                    # The lock also bounds concurrency when an SDK call ignores its own timeout.
+                    if not self.search_lock.acquire(timeout=max(.01,min(2,deadline-time.monotonic()-5))):
+                        denied('SEARCH_BUSY','A public search is still finishing.',503)
+                    try:
+                        pause=max(0,self.next_search-time.monotonic())
+                        if pause:time.sleep(min(pause,1))
+                        type(self).next_search=time.monotonic()+1
+                        with DDGS(timeout=4) as search:
+                            return search.text(inputs['query'],region=inputs['region'],max_results=inputs['max_results'],backend=backend)
+                    finally:self.search_lock.release()
+                raw=guarded_call(lambda:None,attempt,timeout=min(5,max(.01,remaining-8)),timeout_code='SEARCH_BACKEND_TIMEOUT')
+                check_execution()
                 results=[];seen=set()
                 for r in raw:
                     url=r.get('href') or r.get('url') or ''
@@ -123,5 +131,8 @@ class SupplierSearchConnector(Connector):
                     seen.add(url)
                     results.append({'title':(r.get('title') or 'Untitled')[:500],'url':url,'snippet':(r.get('body') or '')[:3000]})
                 if results:return {'results':results[:inputs['max_results']]}
+            except RuntimeFailure as error:
+                if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:raise
+                continue
             except Exception:continue
         denied('SEARCH_UNAVAILABLE','Bounded search backends returned no usable results; other project sections can continue.',503)

@@ -221,7 +221,8 @@ class RecoveryService:
             if run.get('lease_until',0)>rt.clock():raise RuntimeFailure('RECOVERY_LEASE','Wait for the previous execution lease to expire.')
             workflow,_=rt.revision(db,run['workflow_id'],run['workflow_version'],auth,run.get('release_bound',False))
             if digest(workflow)!=run['workflow_digest']:raise RuntimeFailure('REVISION_CHANGED','Recovery cannot change the approved revision.')
-            if rt.clock()-run['created_at']>=workflow['execution_policy']['limits']['timeout_seconds']:
+            from .timing import elapsed
+            if elapsed(run,rt.clock())>=workflow['execution_policy']['limits']['timeout_seconds']:
                 raise RuntimeFailure('RUN_TIMEOUT','Recovery cannot reset the workflow deadline.')
             tasks=list((workflow.get('metadata',{}).get('connected_tasks') or workflow.get('metadata',{}).get('composition_tasks',{})).values())
             if not tasks:raise RuntimeFailure('RECOVERY_UNSUPPORTED','Targeted resumption requires a prepared task composition.')
@@ -278,6 +279,8 @@ class RecoveryService:
             for edge in workflow['edges']:
                 if edge['source'] in downstream:run['edge_states'].pop(edge['edge_id'],None)
             run.pop('worker',None);run.pop('lease_until',None);run.pop('error_code',None)
+            from .timing import transition
+            transition(run,'queued',rt.clock())
             run['status']='queued'
             rt.event(db,run,'run.recovery_requested',{'attempt':attempt['attempt'],'affected_tasks':sorted(affected),'error_code':failure['error_code']})
             rt.save(db,run)

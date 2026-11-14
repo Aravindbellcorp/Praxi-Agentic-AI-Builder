@@ -118,17 +118,19 @@ class GovernancePolicy:
 
     def invocation_timeout(self, run, workflow, agent, kind):
         policy = self.effective(run)
-        values = [workflow['execution_policy']['limits']['timeout_seconds'] - (self.runtime.clock() - run['created_at'])]
+        from .timing import elapsed, agent_elapsed
+        active=elapsed(run,self.runtime.clock())
+        values = [workflow['execution_policy']['limits']['timeout_seconds'] - active]
         if 'timeout_seconds' in policy['limits']:
-            values.append(policy['limits']['timeout_seconds'] - (self.runtime.clock() - run['created_at']))
+            values.append(policy['limits']['timeout_seconds'] - active)
         if agent:
-            values.append(agent['limits']['timeout_seconds'] - (self.runtime.clock() - run.get('agent_started_at', {}).get(agent['agent_id'], self.runtime.clock())))
+            values.append(agent['limits']['timeout_seconds'] - agent_elapsed(run,agent['agent_id'],self.runtime.clock()))
         for key in (kind + '_timeout_seconds',):
             if policy.get(key) is not None:
                 values.append(policy[key])
         if policy.get('step_timeout_seconds') is not None:
-            started = run.get('node_started_at', {}).get(run.get('current_node_id'), self.runtime.clock())
-            values.append(policy['step_timeout_seconds'] - (self.runtime.clock() - started))
+            from .timing import step_elapsed
+            values.append(policy['step_timeout_seconds'] - step_elapsed(run,run.get('current_node_id'),self.runtime.clock()))
         result = min(values)
         if not math.isfinite(result):
             raise RuntimeFailure('INVALID_POLICY', 'Invocation duration must be finite.')

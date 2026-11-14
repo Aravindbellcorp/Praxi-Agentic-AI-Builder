@@ -10,6 +10,7 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 from registry.safety import reject_secrets
 from registry.contracts import RegistryError
+from .timing import elapsed, agent_elapsed
 from .service import RuntimeFailure, digest
 from .expressions import evaluate
 from .trace import snapshot
@@ -114,7 +115,7 @@ class GraphRunner:
                 if not self.runtime.owns_execution(run, worker):
                     raise RuntimeFailure('DELEGATION_INTERRUPTED', 'The run no longer owns model execution.')
                 self.runtime.revision(db, run['workflow_id'], run['workflow_version'], auth, run.get('release_bound', False))
-                if self.runtime.clock()-run['created_at'] >= workflow['execution_policy']['limits']['timeout_seconds']:
+                if elapsed(run,self.runtime.clock()) >= workflow['execution_policy']['limits']['timeout_seconds']:
                     raise RuntimeFailure('RUN_TIMEOUT', 'The run duration is exhausted.')
                 if any(run['usage'].get(group, {}).get('llm_calls', 0) >= limits['max_llm_calls']
                        for group, limits in ((binding['agent_id'], binding['limits']),
@@ -142,6 +143,8 @@ class GraphRunner:
 
     def finish_node(self, db, run, workflow, node, output=None, outcome=None, evidence=None):
         node_id = node['node_id']
+        from .timing import end_step
+        end_step(run,node_id,self.runtime.clock())
         run.get('query_waits',{}).pop(node_id,None)
         from .action_plans import completed as action_completed
         action_completed(workflow,node,run,output)
@@ -198,6 +201,8 @@ class GraphRunner:
             blocked = True
         run['error_code'] = code
         node_id = run.get('current_node_id')
+        from .timing import end_step
+        if node_id:end_step(run,node_id,self.runtime.clock())
         from .recovery import classify,node_external_write
         workflow = self.runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
         node = next((n for n in workflow['nodes'] if n['node_id'] == node_id), {})
@@ -263,7 +268,7 @@ class GraphRunner:
         for name, limits in groups:
             if name != 'workflow':
                 started = run.get('agent_started_at', {}).get(name, self.runtime.clock())
-                if self.runtime.clock() - started >= limits['timeout_seconds']:
+                if agent_elapsed(run,name,self.runtime.clock()) >= limits['timeout_seconds']:
                     raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
             usage = run['usage'].get(name, {})
             for key, value in amount.items():
@@ -284,6 +289,9 @@ class GraphRunner:
         for name, _ in groups:
             if name != 'workflow':
                 run.setdefault('agent_started_at', {}).setdefault(name, self.runtime.clock())
+                run.setdefault('agent_active_started', {}).setdefault(name,elapsed(run,self.runtime.clock()))
+                from .timing import begin_agent
+                begin_agent(run,name,self.runtime.clock())
             usage = run['usage'].setdefault(name, {})
             for key, value in amount.items():
                 usage[key] = usage.get(key, 0) + value
@@ -298,6 +306,8 @@ class GraphRunner:
         if len(eligible) != 1:
             raise RuntimeFailure('TOOL_ISOLATION_DENIED', 'Tool execution requires one exact authorized agent binding.', 403)
         grant = eligible[0]
+        if grant['authorization_state']!='authorized':
+            raise RuntimeFailure('APPROVAL_REQUIRED','The exact tool assignment has not been authorized.',403)
         agent = next(a for a in workflow['agents'] if a['agent_id'] == grant['agent_id'])
         if grant['tool_id'] not in agent['allowed_tool_ids']:
             raise RuntimeFailure('TOOL_ISOLATION_DENIED', 'The tool is not assigned to this agent.', 403)
@@ -429,6 +439,8 @@ class GraphRunner:
                     try:controls.defer(runtime,db,run,error)
                     except RuntimeFailure as failure:self.fail(db,run,failure.code,blocked=True)
                     return runtime.public(run)
+            from .timing import resume_query_clock
+            resume_query_clock(run,runtime.clock())
             run['worker'] = worker
             run['lease_until'] = runtime.clock() + lease_seconds
             if run['status'] == 'queued':
@@ -450,7 +462,7 @@ class GraphRunner:
                         automation_policy=automation.guard_run(db,auth,run,workflow)
                     from .adaptive_control import suspended as adaptive_suspended
                     if adaptive_suspended(db,runtime,run,workflow):return runtime.public(run)
-                    if runtime.clock() - run['created_at'] >= workflow['execution_policy']['limits']['timeout_seconds']:
+                    if elapsed(run,runtime.clock()) >= workflow['execution_policy']['limits']['timeout_seconds']:
                         raise RuntimeFailure('RUN_TIMEOUT', 'The execution duration budget is exhausted.')
                     node = self.next_node(db, run, workflow, query_polled)
                     if node is None:
@@ -458,6 +470,7 @@ class GraphRunner:
                         if run.get('query_waits'):
                             run['lease_until']=0
                             run['available_at']=runtime.clock()+1
+                            if run.get('agent_timing_version')==1:run.setdefault('query_inactive_since',runtime.clock())
                             runtime.save(db,run)
                             return runtime.public(run)
                         if len(run['node_states']) != len(workflow['nodes']):
@@ -556,6 +569,9 @@ class GraphRunner:
                         if not dynamic and not already_reserved:
                             self.reserve(db, run, workflow, agent, reservation)
                             if durable_query:run.setdefault('durable_query_reservations',[]).append(node['node_id'])
+                        from .timing import begin_agent, begin_step
+                        if agent:begin_agent(run,agent['agent_id'],runtime.clock())
+                        begin_step(run,node['node_id'],runtime.clock())
                         run.setdefault('node_started_at', {}).setdefault(node['node_id'], runtime.clock())
                         run['node_states'][node['node_id']] = 'executing'
                         runtime.event(db, run, 'node.started', {'node_id': node['node_id'], 'invocation_id': invocation_id,
@@ -633,6 +649,8 @@ class GraphRunner:
                     with runtime.store.transaction() as db:
                         run=runtime.load(db,run_id,auth,'workflow.execute')
                         if not runtime.owns_execution(run,worker):return runtime.public(run)
+                        from .timing import end_step
+                        end_step(run,node['node_id'],runtime.clock())
                         run['node_states'].pop(node['node_id'],None)
                         if 'query_concurrency' not in run:
                             from .query_parallel import query_limit
@@ -669,10 +687,16 @@ class GraphRunner:
                     original_code=code
                     code='ACTION_EFFECT_UNVERIFIED'
                 else:original_code=None
+                observed_sheet=None
+                if original_code and hasattr(adapter,'pending_identity'):
+                    try:observed_sheet=adapter.pending_identity(params,run_id+':'+node['node_id'])
+                    except Exception:pass  # Missing identity remains uncertain; never recreate.
                 with runtime.store.transaction() as db:
                     run = runtime.load(db, run_id, auth, 'workflow.execute')
                     if not runtime.owns_execution(run, worker):
                         return runtime.public(run)
+                    if observed_sheet:
+                        run['action_instances'][node['node_id']].update(verification_state='pending',observed_spreadsheet_id=observed_sheet)
                     if original_code:
                         run['action_instances'][node['node_id']]['verification_error_code']=original_code
                     if (code == 'RETRYABLE_INVOCATION_FAILED' and
@@ -756,7 +780,10 @@ class GraphRunner:
             if payload.get('workflow_id') != run['workflow_id'] or payload.get('workflow_version') != run['workflow_version']:
                 raise RuntimeFailure('APPROVAL_REFERENCE_MISMATCH', 'Approval must reference the exact workflow revision.')
             workflow = runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version'])
-            if not workflow or digest(workflow) != run['workflow_digest'] or workflow['status'] not in {'approved', 'published'}:
+            from workflow_api.checked_execution import attested
+            owner_auth={'subject':{'workspace_id':run['workspace_id'],'subject_id':run['subject_id']}}
+            eligible=workflow and (workflow['status'] in {'approved','published'} or workflow['status']=='validated' and attested(db,workflow,owner_auth))
+            if not eligible or digest(workflow) != run['workflow_digest']:
                 raise RuntimeFailure('REVISION_CHANGED', 'The reviewed approval revision is no longer current.')
             evidence = db.execute("SELECT document FROM runtime_events WHERE workspace=? AND run_id=? AND json_extract(document,'$.event_type')='approval.pending' AND json_extract(document,'$.details.approval_id')=? ORDER BY sequence LIMIT 1", (run['workspace_id'], run['run_id'], payload.get('approval_id'))).fetchone()
             node_id = json.loads(evidence[0]).get('details', {}).get('node_id') if evidence else None
@@ -790,8 +817,15 @@ class GraphRunner:
                 return runtime.public(run)
             if policy_review and self.action_digest(policy_node, run, workflow) != approval.get('action_digest'):
                 raise RuntimeFailure('APPROVAL_ACTION_MISMATCH', 'The proposed action changed after review was requested.', 403)
+            approved_edge=next((e for e in self.outgoing(workflow,policy_node['node_id']) if e.get('outcome')=='approved'),None) if policy_node else None
+            protected_node=policy_node if policy_review else next((n for n in workflow['nodes'] if approved_edge and n['node_id']==approved_edge['target']),None)
+            if approval.get('action_digest') and (not protected_node or self.action_digest(protected_node,run,workflow)!=approval['action_digest']):
+                raise RuntimeFailure('APPROVAL_ACTION_MISMATCH','The proposed action changed after approval was requested.',403)
             approval.update(status=decision, allowed_decisions=[])
             run.setdefault('approval_decisions', {})[approval['approval_id']] = dict(key=digest(key), decision=decision, subject=approver['subject']['subject_id'], action_digest=run.get('approval_context', {}).get('action_digest'), required_roles=gate['approver_roles'])
+            if decision=='approved' and workflow['status']=='validated' and approval.get('action_digest'):
+                from workflow_api.checked_execution import record_consent
+                record_consent(runtime,db,run,workflow,protected_node,approver,approval)
             runtime.event(db, run, 'approval.' + decision, {'approval_id': approval['approval_id'], 'node_id': run['approval_context']['node_id'], 'actor_id': approver['subject']['subject_id']})
             node = next(n for n in workflow['nodes'] if n['node_id'] == run['approval_context']['node_id'])
             if policy_review:

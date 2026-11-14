@@ -1,7 +1,9 @@
 import { displayText } from "@/lib/display-text";
 import { ApiError } from "@/api/client";
 import { InputError, unsafeText, type FeedbackKind } from "@/api/feedback";
+export function isWorkflowReview(error?:Error|null):boolean { return error instanceof ApiError && ["WORKFLOW_REVIEW_REQUIRED","WORKFLOW_APPROVAL_REQUIRED"].includes(error.error.error_code); }
 export function ApiFeedback({ error, correlationId, onRetry, retrying = false }: { error?: Error | null | undefined; correlationId?: string | undefined; onRetry?: (()=>void) | undefined; retrying?: boolean | undefined }) {
+  if(isWorkflowReview(error))return <div role="status" data-feedback-state="review" className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">Awaiting review. This workflow has a mandatory pre-execution review policy. Protected actions still require their own approval.</div>;
   const apiError=error instanceof ApiError?error:undefined;
   const code=apiError?.error.error_code;
   const kind:FeedbackKind=apiError?.context.outcome==="unknown"?"uncertain":code==="AUTHENTICATION_REQUIRED"?"unauthorized":code==="OPERATION_NOT_AUTHORIZED"||code==="ORIGIN_NOT_AUTHORIZED"?"forbidden":code?.includes("CONFLICT")?"conflict":apiError?.error.retryable?"retryable":"error";

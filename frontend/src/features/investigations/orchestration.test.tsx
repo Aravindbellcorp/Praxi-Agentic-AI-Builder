@@ -483,7 +483,7 @@ it('does not execute while approving a workflow for its separate schedule',async
  vi.mocked(api.compositionView).mockResolvedValue({...view(),run:null,workflow_status:'validated'});
  render(<ConnectedPlan id={doc().composition_id} scheduled/>);await screen.findByLabelText('Dynamic investigation workflow canvas');
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
- const approve=await screen.findByRole('button',{name:'Approve workflow'});
+ const approve=await screen.findByRole('button',{name:'Review workflow'});
  await waitFor(()=>expect(approve).not.toBeDisabled());fireEvent.click(approve);
  await waitFor(()=>expect(api.request).toHaveBeenCalledWith('approve_workflow',expect.anything(),expect.any(String)));
  expect(vi.mocked(api.request).mock.calls.some(([op])=>op==='execute_workflow')).toBe(false);
@@ -532,4 +532,18 @@ it('updates running to completed even when the open report details fail',async()
   expect(api.request).not.toHaveBeenCalled();
   expect(vi.mocked(api.compositionView).mock.calls.filter(c=>c[2]==='summary').length).toBeGreaterThanOrEqual(2);
  }finally{vi.useRealTimers();}
+});
+
+
+it('verifies an existing Sheet through recovery without submitting another action approval', async () => {
+ const current=view();current.run!.status='blocked';current.run!.error_code='ACTION_EFFECT_UNVERIFIED';
+ current.run!.action_instances={sheet:{state:'blocked',capability_id:'tool.extension_sheets_create_report',external_effect_status:'requires_reconciliation',verification_state:'pending'}};
+ vi.mocked(api.compositionView).mockResolvedValue(current);
+ const recover=vi.spyOn(api,'reconcileSheet').mockResolvedValue({run:{run_id:current.run!.run_id,status:'queued'},resumed:true,reason:'Sheet verified. Remaining tasks will continue with their existing approvals.'});
+ render(<ConnectedPlan id={doc().composition_id}/>);
+ expect(await screen.findByText('Sheet created; verification pending')).toBeVisible();
+ expect(screen.queryByText(/Execution: ACTION_EFFECT_UNVERIFIED/)).not.toBeInTheDocument();
+ fireEvent.click(await screen.findByRole('button',{name:'Verify existing Sheet and continue'}));
+ await waitFor(()=>expect(recover).toHaveBeenCalledWith(current.run!.run_id));
+ expect(await screen.findByText('Sheet verified. Remaining tasks will continue with their existing approvals.')).toBeVisible();
 });

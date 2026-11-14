@@ -73,9 +73,11 @@ class RuntimeService:
         document = self.store.get(db, workspace, workflow_id, version)
         if document is None:
             raise RuntimeFailure('WORKFLOW_NOT_FOUND', 'The workflow revision was not found.', 404)
-        if (document['status'] not in {'approved', 'published'} or
+        from workflow_api.checked_execution import attested
+        checked_run=document['status']=='validated' and attested(db,document,auth)
+        if ((not checked_run and document['status'] not in {'approved', 'published'}) or
                 document['metadata'].get('validation_state') != 'validated' or
-                not document['metadata'].get('approved_by') or
+                (not checked_run and not document['metadata'].get('approved_by')) or
                 document['metadata'].get('workspace_id') != workspace):
             raise RuntimeFailure('REVISION_NOT_APPROVED', 'Execution requires a reviewed, approved revision.')
         # A newer draft does not change this approved revision. A newer approved
@@ -105,9 +107,12 @@ class RuntimeService:
             try:enforce(self.workflows,document,auth,db)
             except ApiFailure as exc:raise RuntimeFailure(exc.code,str(exc),exc.status) from None
         reject_secrets(document)
-        grants = self.workflows.registry_adapter.execution_assignments(document, auth)
+        if checked_run:
+            from workflow_api.checked_execution import assignments
+            grants=assignments(self,db,document,auth)
+        else:grants = self.workflows.registry_adapter.execution_assignments(document, auth)
         actual = {(g['agent_id'], g['tool_id']) for g in grants}
-        expected = {(a['agent_id'], t) for a in document['agents'] for t in a['allowed_tool_ids']}
+        expected = ({(a['agent_id'],t['tool_id']) for a in document['agents'] for t in document['tools'] if t['capability'] in a['capabilities']} if checked_run else {(a['agent_id'], t) for a in document['agents'] for t in a['allowed_tool_ids']})
         if actual != expected:
             raise RuntimeFailure('ASSIGNMENT_MISMATCH', 'Approved tools do not match current exact registry grants.', 403)
         # A release keeps grants bound to its publisher while recording the
@@ -116,7 +121,7 @@ class RuntimeService:
         if allow_superseded:
             assignment_subject = self.workflows.registry_adapter._assignment_auth(auth)['subject']['subject_id']
         for grant in grants:
-            if (grant['authorization_state'] != 'authorized' or
+            if (grant['authorization_state'] not in ({'authorized','pending_approval'} if checked_run else {'authorized'}) or
                     grant['subject_id'] != assignment_subject or grant['workspace_id'] != workspace or
                     grant['workflow_id'] != workflow_id or grant['workflow_version'] != version):
                 raise RuntimeFailure('ASSIGNMENT_MISMATCH', 'An assignment is outside this execution binding.', 403)
@@ -139,6 +144,10 @@ class RuntimeService:
             raise RuntimeFailure('REVISION_CHANGED', 'The approved revision changed after execution was queued.')
         from workflow_api.workflow_adaptive import effective
         workflow = effective(run, approved)
+        if approved['status']=='validated':
+            workflow=deepcopy(workflow)
+            for agent in workflow['agents']:
+                agent['allowed_tool_ids']=sorted(g['tool_id'] for g in grants if g['agent_id']==agent['agent_id'])
         self.governance.check_run(db, run, workflow)
         return workflow, grants
 
@@ -146,11 +155,14 @@ class RuntimeService:
         # Trusted in-process persistence hook; never accepted from an API payload.
         return self._create_run(request, auth, allow_superseded=False, on_created=on_created, expected_digest=expected_digest,coalesce=coalesce)
 
+    def create_checked_run(self, request, auth, *, expected_digest):
+        return self._create_run(request,auth,False,expected_digest=expected_digest,coalesce=True,checked_digest=expected_digest)
+
     def create_automation_run(self, request, auth, *, on_created=None):
         """Trusted lifecycle entry point for a job pinned to an immutable release."""
         return self._create_run(request, auth, allow_superseded=True, on_created=on_created)
 
-    def _create_run(self, request, auth, allow_superseded, on_created=None, expected_digest=None,coalesce=False):
+    def _create_run(self, request, auth, allow_superseded, on_created=None, expected_digest=None,coalesce=False,checked_digest=None):
         self.authorize(auth, 'workflow.execute', {'admin', 'builder'})
         key = request.get('idempotency_key')
         if not isinstance(key, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,128}', key):
@@ -162,6 +174,10 @@ class RuntimeService:
         workspace, subject = auth['subject']['workspace_id'], auth['subject']['subject_id']
         with self.store.transaction() as db:
             # Authorize even retries; an idempotent result is not a fresh grant.
+            if checked_digest is not None:
+                from workflow_api.checked_execution import attest
+                candidate=self.store.get(db,workspace,payload.get('workflow_id'),payload.get('workflow_version'))
+                attest(self,db,candidate,auth,checked_digest)
             workflow, _ = self.revision(db, payload.get('workflow_id'), payload.get('workflow_version'), auth, allow_superseded)
             self.validate_inputs(workflow, payload.get('inputs', {}))
             if expected_digest is not None and digest(workflow)!=expected_digest:
@@ -182,7 +198,7 @@ class RuntimeService:
             if validator := getattr(self, 'execution_validator', None):
                 validator(workflow, auth, db)
             run = dict(run_id='run_' + uuid4().hex, workflow_id=workflow['workflow_id'], workflow_version=workflow['version'],
-                       status='queued', approvals=[], workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
+                       status='queued', approvals=[], timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
                        inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
                        created_at=self.clock(), correlation_id='corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                        request_id=request['request_id'], release_bound=allow_superseded)
@@ -298,6 +314,20 @@ class RuntimeService:
         cancel = (lambda: cancel_method(reference)) if callable(cancel_method) else None
         original_invoke = invoke
         action_key = None
+        def receipt_output(row, *, same_invocation=False):
+            # The journal is authoritative only for this exact invocation and schema.
+            try:
+                receipt = json.loads(row[2])
+                output = receipt['output']
+                valid = ((not same_invocation or row[1] == reference) and digest(output) == receipt['output_sha256']
+                         and effect_schema is not None
+                         and not list(Draft202012Validator(effect_schema).iter_errors(output)))
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                raise RuntimeFailure('ACTION_RECEIPT_INVALID', 'The saved action receipt is invalid or belongs to another invocation.')
+            reject_secrets(output)
+            return output
         if kind == 'tool' and getattr(adapter, 'external_write', False):
             from .graph import GraphRunner
             params = GraphRunner.params(tool_node, run, workflow, now=self.clock())
@@ -305,13 +335,10 @@ class RuntimeService:
             def invoke():
                 check()
                 with self.store.transaction() as db:
-                    row = db.execute('SELECT state,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
+                    row = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
                     if row:
                         if row[0] == 'completed':
-                            receipt = json.loads(row[1])
-                            if digest(receipt['output']) != receipt['output_sha256']:
-                                raise RuntimeFailure('ACTION_RECEIPT_INVALID', 'The saved action receipt changed.')
-                            return receipt['output']
+                            return receipt_output(row)
                         raise RuntimeFailure('ACTION_OUTCOME_UNKNOWN', 'This exact action was already submitted. Reconcile its provider outcome before retrying.')
                     db.execute('INSERT INTO runtime_action_effects VALUES (?,?,?,?,?,?)', (run['workspace_id'], run_id, action_key, 'submitted', reference, '{}'))
                 output = original_invoke()
@@ -344,6 +371,26 @@ class RuntimeService:
         try:
             return guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper() + '_TIMEOUT', cancel=cancel)
         except RuntimeFailure as error:
+            if error.code == 'TOOL_TIMEOUT' and action_key is not None:
+                with self.store.transaction(write=False) as db:
+                    receipt = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
+                if receipt and receipt[0] == 'completed':
+                    output = receipt_output(receipt, same_invocation=True)
+                    # Receipt confirmation never overrides cancellation, revoked
+                    # access, changed pins, a lost lease or an exhausted budget.
+                    check()
+                    return output
+            if (error.code=='TOOL_TIMEOUT' and kind=='tool' and timeout>=getattr(adapter,'timeout',float('inf'))
+                    and not getattr(adapter,'external_write',True)
+                    and getattr(adapter,'durable_query',False) and callable(getattr(adapter,'pending_job',None))):
+                # A completed dispatch can outlive the caller's deadline. Yield the
+                # same durable job, including a completed result, never another read.
+                check()
+                from .graph import GraphRunner
+                job=adapter.pending_job(GraphRunner.params(tool_node,run,workflow,now=self.clock()),reference)
+                if job is not None:
+                    from workflow_api.workflow_queries import QueryPending
+                    raise QueryPending(job) from error
             if error.code == 'OPERATION_NOT_AUTHORIZED':
                 self._record_revoked_invocation(run_id, auth, worker, claim_token)
             # Preserve unknown external outcomes even after cancellation fenced the worker.
@@ -363,6 +410,13 @@ class RuntimeService:
             retry_reserver.reset(retry_marker)
             policy_resolver.reset(policy_marker)
             model_limits_required.reset(marker)
+            if agent and run.get('agent_timing_version')==1:
+                from .timing import end_agent
+                with self.store.transaction() as db:
+                    saved=json.loads(db.execute('SELECT document FROM runtime_runs WHERE workspace=? AND run_id=?',(run['workspace_id'],run_id)).fetchone()[0])
+                    if saved.get('worker')==worker:
+                        end_agent(saved,agent['agent_id'],self.clock())
+                        self.save(db,saved)
 
     def owns_execution(self, run, worker):
         """An owner token is executable authority only while its lease is live."""
@@ -373,9 +427,10 @@ class RuntimeService:
         now = self.clock()
         policy = self.governance.effective(run)
         limit = min(workflow['execution_policy']['limits']['timeout_seconds'], policy['limits'].get('timeout_seconds', float('inf')))
-        if now - run['created_at'] >= limit:
+        from .timing import elapsed, agent_elapsed
+        if elapsed(run,now) >= limit:
             raise RuntimeFailure('RUN_TIMEOUT', 'The workflow duration budget is exhausted.')
-        if agent and now - run.get('agent_started_at', {}).get(agent['agent_id'], now) >= agent['limits']['timeout_seconds']:
+        if agent and agent_elapsed(run,agent['agent_id'],now) >= agent['limits']['timeout_seconds']:
             raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
 
     def load(self, db, run_id, auth, permission='runs.view'):
@@ -397,6 +452,8 @@ class RuntimeService:
     def transition(self, db, run, target):
         if target not in TRANSITIONS[run['status']]:
             raise RuntimeFailure('INVALID_RUN_TRANSITION', 'The requested run transition is not legal.')
+        from .timing import transition
+        transition(run,target,self.clock())
         run['status'] = target
         if target in {'completed', 'failed', 'blocked', 'cancelled', 'rejected'}:
             run['finished_at'] = self.clock()

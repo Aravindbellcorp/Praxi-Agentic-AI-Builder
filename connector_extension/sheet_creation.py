@@ -61,6 +61,12 @@ class SheetResourceStore:
             db.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)',
                        (namespace[0], project, marker, identifier, namespace[1], namespace[2]))
 
+    def observed(self, namespace, project, marker):
+        with database_connection(self.path,write=False,database_url=self.database_url) as db:
+            row=db.execute('SELECT spreadsheet FROM observations WHERE workspace=? AND project=? AND marker=? AND workflow=? AND revision=?',
+                (namespace[0],project,marker,namespace[1],namespace[2])).fetchone()
+        return row[0] if row else None
+
     def remember(self, namespace, receipt):
         with database_connection(self.path,database_url=self.database_url) as db:
             for table in receipt['tabs']:
@@ -260,6 +266,12 @@ class SheetsSetup(Connector):
         result = self.write(self.stable_effect(value), value, provision)
         self.resources.remember(self.namespace, result)
         return result
+
+    def pending_identity(self, inputs, effect_id=None):
+        bound=self.for_action(effect_id) if effect_id is not None and hasattr(self,'for_action') else self
+        value=bound.manifest(inputs);key,old=bound.journal_row(value)
+        if not old:return None
+        return bound.resources.observed(bound.namespace,value['project_id'],bound.marker(value))
 
     def reconcile(self, inputs, identifier):
         """Operator-only read verification; no provider mutation or blind retry."""

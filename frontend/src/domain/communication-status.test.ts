@@ -13,3 +13,8 @@ describe('independent confirmed delivery statuses',()=>{
   expect(communicationStatuses({x:{state:'completed',verified_receipt:false,capability_id:'tool.extension_mail_send',output:{message_id:'untrusted'}}})[0]?.label).toBe('Email pending');
  });
 });
+
+it('distinguishes observed Sheet identity from a verified receipt',()=>{
+ expect(communicationStatuses({sheet:{state:'blocked',capability_id:'tool.extension_sheets_create_report',verification_state:'pending'}})[0]?.label).toBe('Sheet created; verification pending');
+ expect(communicationStatuses({sheet:{state:'completed',capability_id:'tool.extension_sheets_create_report',verified_receipt:true}})[0]?.label).toBe('Spreadsheet verified');
+});

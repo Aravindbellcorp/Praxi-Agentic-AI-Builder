@@ -66,3 +66,25 @@ GUIDANCE = (
     'unless requested. Preserve all explicit filters, schedules, negations and delivery instructions. '
     'Report defaults never grant permissions, authorize execution or bypass review.'
 )
+
+
+EVIDENCE_GUIDANCE = (
+    'Preserve conditional source and metric wording from the ORIGINAL request through routing, query planning and reporting. '
+    'Available sources, where supported calculations, and requests to explain missing evidence permit an explicitly limited report; '
+    'they do not assert that every named document source or population mapping exists. '
+    'Use only authorized datasets, fields, supported filters and verified relationships. Never substitute manuals for bulletins or infer joins. '
+    'If an optional source or requested scoped calculation is unsupported, state exactly what is unavailable and why, and continue supported work. '
+    'Prefer omitting unsupported scoped metrics. Broader engine-calculated aggregates may appear only as separately labelled source-wide context, '
+    'with their actual population, filters and lack of linkage stated next to the numbers; never label them as symptom-specific or case-specific results. '
+    'Do not calculate population statistics from bounded rows or infer missing population filters from unrelated records. '
+    'Do not silently change the meaning of a required exact count, complete search, mandatory source, policy decision or cross-source attribution. '
+    'Those requirements still need their authorized source, predicate, relationship or clarification. '
+    'Persist source and query limitations and carry them into assessment, Sheet/report content and delivery summaries. '
+    'Distinguish returned document text from links alone and keep public guidance separate from internal evidence. '
+    'Missing evidence never grants access, changes a business rule or replaces protected-action approval.'
+)
+GUIDANCE += ' ' + EVIDENCE_GUIDANCE
+
+
+from .query_intent import GUIDANCE as QUERY_INTENT_GUIDANCE
+GUIDANCE += ' ' + QUERY_INTENT_GUIDANCE

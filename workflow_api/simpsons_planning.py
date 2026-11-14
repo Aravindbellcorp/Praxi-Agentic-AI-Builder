@@ -32,12 +32,17 @@ GUIDANCE=(
     'If a genuinely necessary source or business meaning is absent, return a specific clarification; do not replace the requested automation with a report.')
 
 
+from .planning_defaults import EVIDENCE_GUIDANCE
+GUIDANCE += ' ' + EVIDENCE_GUIDANCE
+from .query_intent import GUIDANCE as QUERY_INTENT_GUIDANCE,grouped_counts,count_query,covers
+GUIDANCE += ' ' + QUERY_INTENT_GUIDANCE
+
 def internal_goal(goal):
     """Normalize mixed clauses only; the existing router remains intent authority."""
     goal=re.sub(r'\b(?:every\s+(?:day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|daily|weekly|monthly)\b(?:\s+at\s+\d{1,2}(?::\d{2})?\s*(?:AM|PM)?(?:\s+(?:India time|IST|Asia/Kolkata))?)?\s*[,;:]?', '', goal, flags=re.I)
     clauses=re.split(r'[,;]\s*(?=(?:and\s+)?(?:research|search|prepare|send|email|deliver)\b)|\n|\.\s+|\s+and\s+(?=(?:research|search|prepare|send|email|deliver|synthesize|combine)\b)',goal,flags=re.I)
     clauses=[re.sub(r'^and\s+','',c.strip(),flags=re.I) for c in clauses]
-    return ' '.join(c for c in clauses if c and not re.match(
+    return '. '.join(c for c in clauses if c and not re.match(
         r'^(?:(?:research|search|look up)\b.*\b(?:public|web|general)\b|(?:synthesize|combine)\b.*\b(?:public|web)\b|(?:prepare|send|email|deliver)\b)',c.strip(),re.I)).strip()
 
 
@@ -46,6 +51,9 @@ def model_schema(catalog, objective=None):
     schema=deepcopy(BATCH_SCHEMA)
     scope=objective if isinstance(objective,dict) else {}
     scope=scope.get('internal_intent',scope)
+    required=grouped_counts(scope.get('internal_query',''),catalog) if not scope.get('date_filters') else []
+    if required and not scope.get('date_filters'):
+        schema['properties']['queries']['maxItems']=max(1,MAX_QUERIES-len(required))
     if scope.get('date_filters') and scope.get('execution_schedule',{}).get('cron'):
         schema['properties']['queries']['maxItems']=1
     def field_enum(ids):
@@ -256,6 +264,16 @@ class SimpsonsPlanning:
             key=digest(query)
             if key not in seen:
                 prepared['query_'+str(len(prepared))]=query;seen.add(key)
+        requirements=grouped_counts(intent.get('internal_query',''),catalog) if intent and not expected else []
+        for requirement in requirements:
+            if any(covers(q,requirement) for q in prepared.values()):continue
+            if len(prepared)>=MAX_QUERIES:
+                fail('Explicit source-wide grouped COUNT is missing; reserve a query for its exact count and grouping field.','SIMPSONS_QUERY_PLAN_INVALID')
+            query=count_query(requirement)
+            queries.validate(query,current)
+            prepared['query_'+str(len(prepared))]=query
+        from .query_intent import require_count_coverage
+        if intent:require_count_coverage(intent['internal_query'],prepared.values(),catalog)
         if expected and not dated:
             fail('No query covers the requested business reporting date field.','SIMPSONS_QUERY_PLAN_INVALID')
         return prepared

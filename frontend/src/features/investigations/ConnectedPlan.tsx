@@ -28,7 +28,7 @@ import { GoogleAccountSelect } from "@/features/workflows/GoogleWorkflowConnecti
 import { useBackend } from "@/api/state";
 import { type ActionDocument, receiptLinks } from "@/api/orchestration";
 import { newerComposition, type CompositionView } from "@/api/compositions";
-import { ApiFeedback } from "@/features/workflows/ApiFeedback";
+import { ApiFeedback, isWorkflowReview } from "@/features/workflows/ApiFeedback";
 import { SavedDetails, Outcome } from "./LifecyclePanels";
 import { CompositionCanvas } from "./CompositionCanvas";
 import { CompositionInspector, CompositionReport } from "./CompositionPanels";
@@ -73,6 +73,7 @@ function ScopedConnectedPlan({
   const [detailError,setDetailError]=useState<Error|null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [sheetRecovery, setSheetRecovery] = useState<string | null>(null);
   const [stale, setStale] = useState(true);
   const [tab, setTab] = useState<"workflow" | "steps" | "report" | "knowledge" | "background">(
     "workflow",
@@ -174,6 +175,12 @@ function ScopedConnectedPlan({
     () => subwayDisplay(inspectedView??view, backend.session?.auth.subject.workspace_id),
     [inspectedView,view, backend.session?.auth.subject.workspace_id],
   );
+  const deliveryInstances = useMemo(() => Object.fromEntries(
+    Object.entries(displayView?.run?.action_instances ?? {}).map(([taskId, item]) => [taskId, {
+      ...item,
+      capability_id: item["capability_id"] ?? displayView?.tasks.find((task) => task.id === taskId)?.capability_id,
+    }]),
+  ), [displayView]);
   const demoData =
     backend.session?.auth.subject.workspace_id === "client-subway" &&
     !!(doc?.["binding_context"] as { validated_context?: { demo_context?: unknown } } | undefined)
@@ -203,7 +210,7 @@ function ScopedConnectedPlan({
             {displayView?.display_name ?? "Investigation workflow"}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            {displayView?.run?.status?.replaceAll("_", " ") ??
+            {(displayView?.run?.status === "paused_for_approval" ? "Awaiting approval" : displayView?.run?.status === "running" || displayView?.run?.status === "queued" ? "Running" : displayView?.run?.status?.replaceAll("_", " ")) ??
               displayView?.workflow_status ??
               "Preparing"}
             {displayDoc && ` · Plan revision ${displayDoc.action_plan.revision}`}
@@ -244,7 +251,7 @@ function ScopedConnectedPlan({
         </div>
       </div>
       <ApiFeedback error={error ?? command.error} />
-      {displayView?.workflow_status === "validated" && <div role="status" className="flex flex-wrap items-center gap-3 text-sm"><span>Awaiting approval. Review the workflow and its configured actions.</span>{backend.can("workflow.approve") && <button className={actionButton} disabled={command.busy || stale} onClick={() => void approveWorkflow()}>Approve workflow</button>}</div>}
+      {(isWorkflowReview(error ?? command.error) || (scheduled || adaptive) && displayView?.workflow_status === "validated") && <div role="status" className="flex flex-wrap items-center gap-3 text-sm"><span>Awaiting review under the workflow’s explicit pre-execution policy.</span>{backend.can("workflow.approve") && <button className={actionButton} disabled={command.busy || stale} onClick={() => void approveWorkflow()}>Review workflow</button>}</div>}
       {operation && (
         <div
           role="status"
@@ -257,13 +264,28 @@ function ScopedConnectedPlan({
       )}
       {displayView?.run && (
         <div aria-label="Delivery status" className="flex flex-wrap gap-3 text-sm">
-          {communicationStatuses(displayView.run.action_instances).map((status, i) => (
+          {communicationStatuses(deliveryInstances).map((status, i) => (
             <span key={i} className="rounded-lg border px-3 py-2">
               {status.label}
             </span>
           ))}
         </div>
       )}
+      {displayView?.run && ["blocked", "failed"].includes(displayView.run.status) &&
+        Object.values(deliveryInstances).some((item) =>
+          /extension_sheets_(create|create_report|add_tabs)$/.test(String(item["capability_id"] ?? "")) &&
+          item.external_effect_status === "requires_reconciliation") && (
+          <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p>Spreadsheet verification is pending. Check the existing Sheet before continuing; this will not create another spreadsheet.</p>
+            <button className={actionButton} disabled={command.busy || !backend.can("workflow.execute")}
+              onClick={() => void command.act("sheet-recovery:" + displayView.run!.run_id, {}, async () => {
+                const result = await api.reconcileSheet(displayView.run!.run_id);
+                setSheetRecovery(result.reason);
+                setRefresh((value) => value + 1);
+              })}>Verify existing Sheet and continue</button>
+          </div>
+        )}
+      {sheetRecovery && <p role="status" className="text-sm">{sheetRecovery}</p>}
       {displayView?.run &&
         (displayView.run.error_code === "CALENDAR_REVIEW_TIME_PASSED" ||
           (!!(doc?.["overview_intent"] as Record<string, unknown> | undefined)?.["communication"] &&
@@ -485,7 +507,8 @@ function ScopedConnectedPlan({
               )}
           </div>
           {needsQueryDefinition && displayDoc && <QueryClarification doc={doc!} view={view!} />}
-          {displayView.run?.error_code && !needsQueryDefinition && !automation && (
+          {displayView.run?.error_code && !needsQueryDefinition && !automation &&
+            !(displayView.run.error_code === 'ACTION_EFFECT_UNVERIFIED' && Object.values(deliveryInstances).some((item) => /extension_sheets_(create|create_report|add_tabs)$/.test(String(item["capability_id"] ?? '')))) && (
             <p role="alert">
               {(doc?.["overview_intent"] as Record<string, unknown> | undefined)?.[
                 "communication"

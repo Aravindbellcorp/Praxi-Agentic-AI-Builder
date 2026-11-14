@@ -37,7 +37,7 @@ class JSONTransport:
     def request(self, method, url, headers, body=None, timeout=30):
         from runtime.execution_control import check_execution
         check_execution()
-        if urlparse(url).scheme != 'https' or not 0 < timeout <= 30:
+        if urlparse(url).scheme != 'https' or not 0 < timeout <= 120:
             denied('PROVIDER_REQUEST_INVALID', 'Use a bounded HTTPS provider request.', 400)
         data = None if body is None else json.dumps(body, allow_nan=False).encode()
         request = Request(url, headers=headers, data=data, method=method)
@@ -173,6 +173,7 @@ class Connector:
     def __init__(self, definition, api, journal=None, artifacts=None):
         self.definition, self.api = definition, api
         self.journal, self.artifacts = journal, artifacts
+        self.timeout = min(120, definition['timeout_seconds'])
         self.external_write = bool(definition['approval_required'])
         self.namespace = None
 

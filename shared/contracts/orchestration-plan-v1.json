@@ -55,7 +55,7 @@
         "max_seconds": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 600
+          "maximum": 86400
         },
         "max_llm_calls": {
           "type": "integer",

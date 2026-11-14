@@ -31,7 +31,7 @@ def action(aid,cid,bindings,deps=(),refs=(),optional=False,when=None):
     model=cid=='content.prepare'
     write=cid.startswith('tool.') and any(x in cid for x in ('send','create','draft','reply','update','cancel'))
     return dict(action_id=aid,capability_id=cid,depends_on=list(deps),bindings=bindings,instructions='Prepare source-backed findings or content.',
-        evidence_references=list(refs),required_approvals=['exact_payload'] if write else [],budget=dict(max_llm_calls=1 if model else 0,max_tool_calls=0 if model else 1,max_retries=0,timeout_seconds=60),optional=optional,when=when)
+        evidence_references=list(refs),required_approvals=['exact_payload'] if write else [],budget=dict(max_llm_calls=1 if model else 0,max_tool_calls=0 if model else 1,max_retries=0,timeout_seconds=240 if write else 60),optional=optional,when=when)
 
 
 def proposal(preflight):

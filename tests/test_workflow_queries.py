@@ -134,10 +134,29 @@ def test_slow_durable_handoff_uses_registered_deadline_and_reattaches(capability
     monkeypatch.setattr(c.jobs,'submit',slow_submit)
     with pytest.raises(QueryPending):
         guarded_call(lambda:None,lambda:invoke(c),timeout=c.timeout,timeout_code='TOOL_TIMEOUT')
-    assert c.timeout==definition()['timeout_seconds']==10
+    assert c.timeout==definition()['timeout_seconds']==60
     assert len(c.jobs.list(auth())['items'])==1
     assert c.jobs.tick()
     result=invoke(c)
     assert result['coverage']['complete_scan']
     assert len(c.jobs.list(auth())['items'])==1
     assert len(c.queries.reader.calls)==1
+
+
+def test_dispatch_budget_and_exact_pending_lookup(capability):
+    from workflow_api.workflow_queries import definition
+    c,w=capability
+    assert c.timeout==definition()['timeout_seconds']==60
+    assert c.pending_job({'query':plan()},'not_submitted') is None
+    with pytest.raises(QueryPending) as pending:invoke(c)
+    assert c.pending_job({'query':plan()},'run:query')['job_id']==pending.value.job['job_id']
+    assert c.jobs.tick()
+    assert c.pending_job({'query':plan()},'run:query')['state']=='succeeded'
+    restored=WorkflowQueries(c.queries,c.jobs).bind_context(w,{},auth(),{})
+    assert invoke(restored)['query_id']==pending.value.job['job_id']
+    assert len(c.queries.reader.calls)==1 and len(c.jobs.list(auth())['items'])==1
+    changed=plan();changed['limit']=2
+    with pytest.raises(RuntimeFailure) as error:c.pending_job({'query':changed},'run:query')
+    assert error.value.code=='DATA_QUERY_CONFLICT'
+    foreign=WorkflowQueries(c.queries,c.jobs,auth('bob'),c.pin)
+    assert foreign.pending_job({'query':plan()},'run:query') is None

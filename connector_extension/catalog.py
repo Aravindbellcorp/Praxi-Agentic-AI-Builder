@@ -35,7 +35,7 @@ def definition(tool_id, provider, capability, description, inputs, output, scope
               'permission_scopes': [permission], 'availability': 'needs_configuration',
               'risk_level': 'medium' if write else 'low', 'rate_limits': {'requests_per_minute': 30},
               'estimated_cost': {'currency': 'USD', 'per_call': 0},
-              'retry_policy': {'max_retries': 0, 'retryable_errors': []}, 'timeout_seconds': 30,
+              'retry_policy': {'max_retries': 0, 'retryable_errors': []}, 'timeout_seconds': 120 if provider in {'google_sheets', 'gmail', 'google_calendar'} and write else 30,
               'approval_required': write}
     if destination:
         result['allowed_destinations'] = [destination]
@@ -47,7 +47,7 @@ def tools():
     result = []
     for name in ['google-sheets-read.json', 'google-sheets-upsert-record.json']:
         tool = json.loads((ROOT / 'shared/contracts/examples/tools' / name).read_text())
-        tool.update(availability='needs_configuration', timeout_seconds=30,
+        tool.update(availability='needs_configuration', timeout_seconds=120 if tool.get('approval_required') else 30,
                     retry_policy={'max_retries': 0, 'retryable_errors': []})
         # The reused adapter remains bound to its original accepted tool ID.
         if name == 'google-sheets-read.json':

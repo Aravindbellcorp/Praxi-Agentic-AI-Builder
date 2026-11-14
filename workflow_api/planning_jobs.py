@@ -141,7 +141,7 @@ class PlanningJobs:
                 exc=ApiFailure(exc.code,'The planner returned an invalid or unavailable proposal. Regenerate using the same business objective.',502,retryable=exc.retryable)
             if isinstance(exc,RuntimeFailure):
                 required=getattr(exc,'required_inputs',None)
-                exc=ApiFailure(exc.code,str(exc),exc.status,details={'required_inputs':required} if required else None)
+                exc=ApiFailure(exc.code,str(exc),exc.status,field=getattr(exc,'field',None),details={'required_inputs':required} if required else None)
             self.log_failure(row[0],request,exc,correlation=correlation)
             result = self.service.failure(request.get('request_id','req_planning'), exc)
         except Exception as exc:

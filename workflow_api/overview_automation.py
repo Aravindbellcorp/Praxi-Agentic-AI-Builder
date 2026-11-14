@@ -546,8 +546,10 @@ class OverviewAutomation:
             if not catalog or not q:failure('No authorized query capability is available.','OVERVIEW_QUERY_UNAVAILABLE')
             from .simpsons_planning import internal_goal,query_intent
             try:
-                catalog=q.queries.catalogue(auth,internal_goal(route['business_goal']))
+                # Reuse the original objective's authorized metadata selection.
                 scope=query_intent(route,schedule,catalog,q.queries,auth,now,self.env.get('BUILDER_WORKSPACE_TIMEZONE'))
+                scope['internal_query']=internal_goal(objective)
+                scope['original_internal_query']=scope['internal_query']
                 batch=simpsons.prepare(auth,scope,catalog)
                 if period!='none' and schedule:
                     # Existing relative consent/runtime supports one exact query.
@@ -566,6 +568,7 @@ class OverviewAutomation:
                 if exc.code!='OVERVIEW_CLARIFICATION':raise
                 result.update(state='clarification',business_clarification=True,questions=[str(exc)])
                 return dict(result=result,intent=None)
+            intent['data_query_catalog']=deepcopy(catalog)
             intent.update(simpsons_queries=batch,knowledge=deepcopy(knowledge),
                 planning_guidance='Use the existing server configuration resolver for public-search region/max_results; do not invent missing user inputs for configured settings. Bind context keys directly from validated_context, never key validated_context itself. Each input target has exactly one binding. All evidence reads and public searches must be direct assessment dependencies; dependency receipts are supplied automatically. Keep every requested protected delivery action.')
             return dict(result=result,intent=intent)

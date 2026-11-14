@@ -11,7 +11,7 @@ from .google_connections import GoogleConnections
 from .service import ApiFailure
 
 # Time for local validation/job handoff, not the background source query.
-DISPATCH_TIMEOUT_SECONDS = 10
+DISPATCH_TIMEOUT_SECONDS = 60
 
 INPUT = dict(type='object', additionalProperties=False, required=['query'], properties={'query':deepcopy(SCHEMA)})
 INPUT['properties']['query'].pop('$id', None)
@@ -113,6 +113,23 @@ class WorkflowQueries:
             return self.execute(inputs,effect_id)
         except ApiFailure as exc:
             raise RuntimeFailure(exc.code,str(exc),exc.status) from exc
+    def pending_job(self,inputs,effect_id):
+        """Read only the exact persisted handoff; never submit or accept another job."""
+        from .data_query_jobs import SELECT
+        from jsonschema import Draft202012Validator
+        if self.auth is None or list(Draft202012Validator(INPUT).iter_errors(inputs)):
+            raise RuntimeFailure('DATA_QUERY_INVALID','Use the original typed query input.',422)
+        scope=GoogleConnections.identity(self.auth,True)
+        retry='workflow_'+digest([self.auth['subject'],effect_id])
+        with self.jobs.store.transaction(write=False) as db:
+            row=db.execute('SELECT '+SELECT+' FROM data_query_jobs WHERE workspace=? AND owner=? AND retry_key=?',
+                (*scope,retry)).fetchone()
+        if row is None:return None
+        saved=self.jobs.decode(row);document=json.loads(saved['document'])
+        if document['plan']!=inputs['query'] or document['context_hash']!=self.pin:
+            raise RuntimeFailure('DATA_QUERY_CONFLICT','Durable query identity changed.',409)
+        return self.jobs.public(saved)
+
     def execute(self,inputs,effect_id):
         from jsonschema import Draft202012Validator
         if list(Draft202012Validator(INPUT).iter_errors(inputs)):
@@ -128,18 +145,14 @@ class WorkflowQueries:
         retry='workflow_'+digest([self.auth['subject'],effect_id])
         # Job's immutable snapshot survives executable-plan TTL/retention. Reattach
         # before preparing anything; never silently rerun a failed/expired job.
-        with self.jobs.store.transaction(write=False) as db:
-            row=db.execute('SELECT document,job_id FROM data_query_jobs WHERE workspace=? AND owner=? AND retry_key=?',
-                (*GoogleConnections.identity(self.auth,True),retry)).fetchone()
-        if row:
-            saved=json.loads(row[0])
-            if saved['plan']!=query or saved['context_hash']!=self.pin:
-                raise RuntimeFailure('DATA_QUERY_CONFLICT','Durable query identity changed.',409)
-            job=self.jobs.get(self.auth,row[1])
-        else:
+        job=self.pending_job(inputs,effect_id)
+        if job is None:
             saved=self.queries.save_typed_plan(self.auth,'Reviewed workflow data query',query,context_hash=self.pin,
                 plan_id='dq_'+digest([self.auth['subject'],effect_id,query])[:32])
+            from runtime.execution_control import check_execution
+            check_execution()
             job=self.jobs.submit(self.auth,{'plan_id':saved['plan_id']},retry,runtime_reference=self.runtime_reference)
+            raise QueryPending(job)
         if job['state'] not in ('succeeded','failed','cancelled'):
             raise QueryPending(job)
         if job['state']!='succeeded':

@@ -1,4 +1,4 @@
-"""Automatic checks on Run. Workflow and exact-action approval remain human."""
+"""Automatic Run checks; explicit policy review and exact-action approvals remain human."""
 from copy import deepcopy
 import hashlib,json,re
 from .service import ApiFailure
@@ -15,7 +15,7 @@ def checked(service,request,auth):
     with service.store.transaction(write=False) as db:
         document=service.store.get(db,auth['subject']['workspace_id'],ref['workflow_id'],ref['workflow_version'])
     if not document:raise ApiFailure('WORKFLOW_NOT_FOUND','The workflow revision was not found.',404)
-    if document['status'] in ('draft','validated'):
+    if document['status']=='draft':
         response=service.handle(child(request,'validate_workflow',ref,'_checks'),auth)
         if response['status']>=400:
             error=response['data']['error'];raise ApiFailure(error['error_code'],error['message'],response['status'],field=error.get('field'),details=error.get('details'))
@@ -29,8 +29,8 @@ def checked(service,request,auth):
         if report.get('workflow_fingerprint')!=workflow_fingerprint(document):
             raise ApiFailure('REVISION_CONFLICT','The workflow changed during Run checks. Run the current revision.',409)
     else:
-        from .readiness import assess
-        with service.store.transaction(write=False) as db:report=assess(service,document,auth,db,semantic=True)
+        from .readiness import enforce
+        with service.store.transaction(write=False) as db:report=enforce(service,document,auth,db)
     if not report.get('ready'):
         raise ApiFailure('WORKFLOW_READINESS_FAILED','Run cannot start until these setup issues are resolved.',409,details={'issues':[i for i in report.get('issues',[]) if i['blocking']]})
     return document
@@ -56,7 +56,8 @@ def start(service,request,auth):
                 message=('Supply required workflow inputs: '+', '.join(missing)+'.') if missing else 'Correct the supplied input names and types to match the workflow fields.'
                 raise ApiFailure('INVALID_INPUT',message,400,field='inputs.'+missing[0] if missing else 'inputs') from None
     document=checked(service,request,auth)
-    if document['status']=='validated':
+    from .checked_execution import manual_review
+    if document['status']=='validated' and manual_review(document):
         from .review_actions import submit
         ref={k:payload[k] for k in ('workflow_id','workflow_version')}
         submit(service,child(request,'submit_workflow_for_approval',ref,'_review'),auth)
@@ -78,7 +79,7 @@ def start(service,request,auth):
                 # retries after a very fast run has already finished.
                 intent['request']=previous['request']
             db.execute('INSERT INTO mutations VALUES (?,?,?,?,?) ON CONFLICT(workspace,subject,key) DO NOTHING',(scope['workspace_id'],scope['subject_id'],intent_key,fingerprint,json.dumps(intent)))
-        raise ApiFailure('WORKFLOW_APPROVAL_REQUIRED','Awaiting approval. An authorized reviewer must approve this workflow before the retained Run request can execute.',409,details={'state':'awaiting_approval',**ref})
+        raise ApiFailure('WORKFLOW_REVIEW_REQUIRED','Awaiting review. This workflow has an explicit pre-execution review policy.',409,details={'state':'awaiting_review',**ref})
     scope=auth['subject'];intent_key='run_wait_'+hashlib.sha256(key.encode()).hexdigest()[:48]
     with service.store.transaction(write=False) as db:
         prior=db.execute('SELECT fingerprint,response FROM mutations WHERE workspace=? AND subject=? AND key=?',(scope['workspace_id'],scope['subject_id'],intent_key)).fetchone()
@@ -88,7 +89,7 @@ def start(service,request,auth):
         from .readiness import fingerprint as workflow_fingerprint
         if intent.get('workflow_fingerprint')!=workflow_fingerprint(document):raise ApiFailure('REVISION_CONFLICT','The reviewed workflow differs from the requested Run. Review and submit a fresh Run request.',409)
         request=intent['request']
-    return service.runtime_runner.runtime.create_run(request,auth,expected_digest=digest(document),coalesce=True)
+    return service.runtime_runner.runtime.create_checked_run(request,auth,expected_digest=digest(document))
 
 
 def resume_pending(service,workflow_id,version,approver):

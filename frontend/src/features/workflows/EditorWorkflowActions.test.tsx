@@ -133,11 +133,11 @@ it("saves edited content before Run and keeps the exact saved revision", async (
 it("keeps required workflow approval explicitly human after automatic Run checks", async () => {
  const normal=vi.mocked(api.request).getMockImplementation()!;
  vi.mocked(api.request).mockImplementation((async(op,payload,key)=>{
-  if(op==='execute_workflow'&&document.status==='draft')throw new ApiError({error_code:'WORKFLOW_APPROVAL_REQUIRED',message:'Awaiting approval.',request_id:'pending',retryable:false},undefined,{outcome:'rejected',httpStatus:409});
+  if(op==='execute_workflow'&&document.status==='draft')throw new ApiError({error_code:'WORKFLOW_REVIEW_REQUIRED',message:'Awaiting approval.',request_id:'pending',retryable:false},undefined,{outcome:'rejected',httpStatus:409});
   return normal(op,payload,key);
  }) as typeof api.request);
  render(<View/>);fireEvent.click(screen.getByRole('button',{name:'Run'}));
- const approve=await screen.findByRole('button',{name:'Approve workflow'});
+ const approve=await screen.findByRole('button',{name:'Review workflow'});
  expect(vi.mocked(api.request).mock.calls.some(call=>call[0]==='approve_workflow')).toBe(false);
  fireEvent.click(approve);await waitFor(()=>expect(started).toHaveBeenCalledOnce());
  expect(vi.mocked(api.request).mock.calls.map(call=>call[0])).toEqual(['get_workflow','execute_workflow','approve_workflow','execute_workflow']);

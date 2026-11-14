@@ -26,6 +26,55 @@ def traverse(value,path):
     return deepcopy(value)
 
 
+def supplied_paths(value, *, maximum=256, depth=8):
+    """Bounded paths to actual values, never their contents or imagined array items."""
+    paths=[];truncated=False
+    def visit(item,path):
+        nonlocal truncated
+        if len(paths)>=maximum:
+            truncated=True;return
+        paths.append(path)
+        if len(path)>=depth:
+            if isinstance(item,(dict,list)) and item:truncated=True
+            return
+        children=((k,v) for k,v in item.items() if isinstance(k,str) and not k.startswith('_')) if isinstance(item,dict) else enumerate(item) if isinstance(item,list) else ()
+        for key,child in children:
+            if len(paths)>=maximum:
+                truncated=True;break
+            visit(child,[*path,key])
+    visit(value,[])
+    return dict(paths=paths,truncated=truncated)
+
+
+def context_paths(context):
+    return {section:{key:supplied_paths(value,maximum=64,depth=6) for key,value in context.get(section,{}).items()
+                     if not key.startswith('_')}
+            for section in ('user_values','validated_context','configuration','evidence')}
+
+
+def normalize_context_path(binding,context,*,target_schema=None):
+    """Strip only a redundant name of this exact supplied value, on new drafts."""
+    section={'literal':'user_values','context':'validated_context','configuration':'configuration','evidence':'evidence'}.get(binding.get('kind'))
+    key=binding.get('key');path=binding.get('path',[])
+    if not section or key not in context.get(section,{}) or not path:return None
+    value=context[section][key]
+    try:
+        traverse(value,path)
+        return None  # A real nested path always wins.
+    except RuntimeFailure:pass
+    candidates=[]
+    for prefix in ([key],[section,key],['binding_context',section,key]):
+        if path[:len(prefix)]!=prefix:continue
+        proposed=path[len(prefix):]
+        try:resolved=traverse(value,proposed)
+        except RuntimeFailure:continue
+        if target_schema is not None and list(Draft202012Validator(target_schema).iter_errors(resolved)):continue
+        if proposed not in candidates:candidates.append(proposed)
+    if len(candidates)!=1:return None
+    corrected=candidates[0];binding['path']=deepcopy(corrected)
+    return dict(original_path=deepcopy(path),corrected_path=deepcopy(corrected))
+
+
 def field_schema(schema,path):
     for part in path:
         if type(part) is int:
@@ -110,7 +159,8 @@ def binding_value(binding,context,actions,run=None):
     try:return traverse(entry,binding['path'])
     except RuntimeFailure as exc:
         exc.binding_issue=dict(section=section,key=binding['key'],path=deepcopy(binding['path']),
-            target=deepcopy(binding['target']),rule='invalid_binding_path')
+            target=deepcopy(binding['target']),rule='invalid_binding_path',
+            supplied_paths=supplied_paths(entry))
         raise
 
 
@@ -145,7 +195,7 @@ def validate_plan(plan,contracts,context,scope):
         ready={i for i in pending if set(actions[i]['depends_on'])<=done}
         if not ready:deny('Unknown dependency or cyclic action graph.','ACTION_DEPENDENCY_INVALID')
         done|=ready;pending-=ready
-    for action in actions.values():
+    for action_index,action in enumerate(actions.values()):
         cid=action['capability_id']
         if cid not in contracts:deny('Plan references an unregistered capability.','ACTION_CAPABILITY_UNKNOWN')
         c=contracts[cid]
@@ -162,7 +212,7 @@ def validate_plan(plan,contracts,context,scope):
         if action['budget']['max_retries']>plan['constraints'].get('max_retries',0) or write and (action['budget']['max_retries'] or action['budget']['max_tool_calls']!=1):deny('Retry allowance exceeds the reviewed plan or write boundary.')
         targets=[]
         bindings=action['bindings']+([action['when']['binding']] if action['when'] else [])
-        for b in bindings:
+        for binding_index,b in enumerate(bindings):
             conditional=bool(action['when'] and b is action['when']['binding'])
             target={'type':'boolean'} if conditional else checked_field(c['input_schema'],b['target'],action['action_id'],'target')
             if not conditional:
@@ -194,6 +244,7 @@ def validate_plan(plan,contracts,context,scope):
                 except RuntimeFailure as exc:
                     if hasattr(exc,'binding_issue'):
                         exc.binding_issue.update(action_id=action['action_id'],capability_id=cid)
+                    exc.field=f'action_plan.actions[{action_index}].'+('when.binding.path' if conditional else f'bindings[{binding_index}].path')
                     raise
                 source=value_schema(value)
                 violations=list(Draft202012Validator(target).iter_errors(value))

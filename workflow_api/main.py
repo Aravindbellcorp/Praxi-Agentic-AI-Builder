@@ -450,6 +450,22 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
         except ValueError:
             return error('INVALID_REQUEST', 'Use a JSON object.', 400)
 
+    @app.post('/runs/{run_id}/reconcile-sheet')
+    async def reconcile_sheet(run_id: str, request: Request):
+        from runtime.service import RuntimeFailure
+        from runtime.sheet_recovery import reconcile
+        if workflow_service.runtime_runner is None:
+            return error('SERVICE_UNAVAILABLE','The runtime is not connected.',503)
+        try:
+            if await request.json() != {}:
+                return error('INVALID_REQUEST','Recovery uses the original reviewed inputs only.',400)
+            result=await run_in_threadpool(reconcile,workflow_service.runtime_runner,run_id,auth)
+            return JSONResponse(workflow_service.envelope(request_reference.get(),200,result))
+        except (RuntimeFailure,ApiFailure) as exc:
+            return error(exc.code,str(exc),exc.status)
+        except (ValueError,TypeError):
+            return error('INVALID_REQUEST','Supply an empty JSON object.',400)
+
     @app.get('/runs/{run_id}/recovery')
     async def recovery(run_id: str, request: Request):
         return await runtime_history(request, 'recovery', run_id)

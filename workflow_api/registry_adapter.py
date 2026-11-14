@@ -24,6 +24,7 @@ class RegistryAdapter:
         self.agents = deepcopy(agents or {})
         self.bindings = deepcopy(bindings or [])
         self._grants = {}
+        self._pending_grants = {}
         self._lock = RLock()
         self.auto_resolve_planner = bool(auto_resolve_planner)
 
@@ -360,6 +361,9 @@ class RegistryAdapter:
                         reasons.extend(c['reason_code'] for c in error.get('details', {}).get('excluded_candidates', []))
                     if state == 'pending_approval':
                         reasons.append('APPROVAL_REQUIRED')
+                    if state == 'pending_approval':
+                        self._pending_grants[cache_key]=deepcopy(assignment)
+                    else:self._pending_grants.pop(cache_key,None)
                     if state == 'authorized':
                         self._grants[cache_key] = deepcopy(assignment)
                         covered.add(tool_id)
@@ -376,6 +380,33 @@ class RegistryAdapter:
                       ready=not issues, items=results, reason_codes=sorted(set(issues)))
         reject_secrets(review)
         return review
+
+    def execution_assignments_for_run(self, workflow, auth, consents):
+        """Pending bindings permit planning only; dispatch still requires authorization."""
+        with self._lock:
+            owner=self._assignment_auth(auth)
+            review=self._review(workflow,owner)
+            for key,grant in list(self._pending_grants.items()):
+                if key[:4]!=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version']):continue
+                evidence=next((c for c in reversed(consents) if c['tool_id']==grant['tool_id'] and c.get('agent_id')==grant['agent_id']),None)
+                if evidence:
+                    retained={k:v for k,v in self.service._policy.approval_grants.items() if v.get('expires_at',0)>time.time()}
+                    retained[grant['approval_fingerprint']]=dict(reference=evidence['approval_id'],expires_at=evidence['expires_at'],approver=evidence['approver'])
+                    response=self.service.update_approval_evidence(retained,self._management_auth(owner))
+                    if response['status']>=400:raise RegistryError('APPROVAL_NOT_AUTHORIZED','The action reviewer cannot authorize this binding.',status=403)
+            review=self._review(workflow,owner)
+            if any(i['authorization_state'] not in {'authorized','pending_approval'} or set(i.get('reason_codes',[]))-{'APPROVAL_REQUIRED'} for i in review['items']):
+                raise RegistryError('TOOL_ASSIGNMENT_REQUIRED','Resolve denied or missing Registry assignments.',status=403)
+            prefix=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version'])
+            grants=[deepcopy(g) for k,g in {**self._grants,**self._pending_grants}.items() if k[:4]==prefix]
+            for grant in grants:
+                if grant['authorization_state']!='pending_approval':continue
+                # A pending capability can never reach a model/tool without its
+                # existing explicit gate. Ungated tools remain a setup blocker.
+                gates={n['approval_gate_id'] for n in workflow['nodes'] if n['kind']=='approval' and any(e['source']==n['node_id'] and e.get('outcome')=='approved' and any(t['node_id']==e['target'] and t.get('tool_id')==grant['tool_id'] for t in workflow['nodes']) for e in workflow['edges'])}
+                if not gates or not set(grant.get('approval_requirements',[]))<=gates:
+                    raise RegistryError('TOOL_ASSIGNMENT_REQUIRED','This pending tool requires an explicit review gate.',status=403)
+            return grants
 
     def execution_assignments(self, workflow, auth):
         """Trusted downstream-only boundary; never serialized into UI responses."""
