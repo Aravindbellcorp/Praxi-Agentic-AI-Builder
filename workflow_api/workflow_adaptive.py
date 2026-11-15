@@ -74,6 +74,44 @@ def presentation_document(doc, workflow):
     return result
 
 
+def public_receipt(item, contract, page=False):
+    """Verify persisted public connector output; search snippets are not page text."""
+    from hashlib import sha256
+    from urllib.parse import urlsplit
+    output = item['output']
+    if item.get('provenance_type') == 'SYNTHETIC' or item.get('output_fingerprint') != digest(output):
+        return False
+    if not contract.get('output_schema') or list(Draft202012Validator(contract['output_schema']).iter_errors(output)):
+        return False
+    def public_link(value):
+        try:
+            parsed = urlsplit(value)
+            return parsed.scheme == 'https' and bool(parsed.hostname) and not parsed.username and not parsed.password and parsed.port in (None,443)
+        except (ValueError, TypeError):
+            return False
+    if page:
+        text = output.get('text')
+        return (public_link(output.get('url')) and isinstance(text,str) and bool(text.strip())
+            and sha256(text.encode()).hexdigest() == output.get('content_sha256'))
+    results = output.get('results')
+    return isinstance(results,list) and bool(results) and all(public_link(row.get('url')) for row in results)
+
+
+def invalid_revision(stage):
+    error = RuntimeFailure('ADAPTIVE_REVISION_INVALID', 'Recovery proposal failed validation: ' + stage, 409)
+    error.details = dict(validation_stage=stage)
+    raise error
+
+
+def revision_correction_checkpoint(exc, workflow, run):
+    # Integrity/authority/evidence failures are never corrected through this path.
+    stage = getattr(exc, 'details', {}).get('validation_stage')
+    if getattr(exc, 'code', None) != 'ADAPTIVE_REVISION_INVALID' or stage not in ('proposal_shape','action_count'):
+        return None
+    return digest([workflow['workflow_id'],run['adaptive']['revision'],
+        sorted((key,item.get('output_fingerprint')) for key,item in run.get('action_instances',{}).items() if item.get('state')=='completed')])
+
+
 def evidence(runtime, db, run, workflow, auth):
     """Only completed, scoped connector receipts become business evidence.
 
@@ -161,6 +199,12 @@ def evidence(runtime, db, run, workflow, auth):
             valid=bool(records) and output.get('scope')==scope and all(r.get('scope')==scope and r.get('content_available') is True
                 and isinstance(r.get('text'),str) and sha256(r['text'].encode()).hexdigest()==r.get('excerpt_sha256') for r in records)
             limitations.extend(dict(action_id=aid,code='DOCUMENT_SCOPE_LIMITATION',details=text) for text in output.get('limitations',[]))
+        elif cid in ('tool.supplier_web_search','tool.supplier_read_page'):
+            page = cid == 'tool.supplier_read_page'
+            valid = public_receipt(item, workflow['metadata']['connected_contracts'][cid], page)
+            limitations.append(dict(action_id=aid, code='PUBLIC_PAGE_TEXT' if page else 'PUBLIC_SEARCH_SNIPPETS_ONLY',
+                details='Retrieved public text supports only the supplied excerpt; truncation and source reliability remain limitations.' if page else
+                    'Search results verify returned public links and snippets only. They do not establish retrieved page/document text or independently verified advice. Keep public guidance separate from internal findings.'))
         elif 'records' in output:
             # Existing retrieval verifier is authoritative for actual contents.
             records = output.get('records', [])
@@ -335,13 +379,13 @@ def revise(service, run, workflow, proposal, reason, *, auth):
     if a['revision'] >= a['limits']['max_plan_revisions']:
         fail('ADAPTIVE_REVISION_LIMIT', 'Investigation revision limit reached.')
     if not isinstance(proposal, dict) or set(proposal) != {'actions', 'completion_criteria', 'missing_inputs'} or proposal['missing_inputs']:
-        fail('ADAPTIVE_REVISION_INVALID', 'Revisions require a complete bounded action proposal with resolved inputs.')
+        invalid_revision('proposal_shape')
     # The original stored composition supplies the reviewed capability templates.
     doc = deepcopy(service.business_composition.get(auth, workflow['metadata']['composition_id']))
     contracts = workflow['metadata']['connected_contracts']
     actions = deepcopy(proposal['actions'])
     if not isinstance(actions, list) or not 1 <= len(actions) <= old['constraints']['max_actions']:
-        fail('ADAPTIVE_REVISION_INVALID', 'Invalid revision action count.')
+        invalid_revision('action_count')
     previous = {x['action_id']:x for x in old['actions']}
     completed = {k for k,v in run.get('action_instances', {}).items() if v.get('state') == 'completed'}
     if any(x not in {v.get('action_id') for v in actions} for x,v in previous.items() if contracts[v['capability_id']]['side_effect'] in ('draft','write')):
@@ -648,20 +692,30 @@ def _drive(runner, run_id, auth, raw_advance):
                     current['adaptive'].pop('claim', None)
                     diagnostics = dict(exception_type=type(exc).__name__)
                     stage = getattr(exc, 'details', {}).get('validation_stage')
-                    if stage in ('response','incomplete','transport','encoded_value','canonical'):
+                    if stage in ('response','incomplete','transport','encoded_value','canonical','proposal_shape','action_count'):
                         diagnostics['validation_stage'] = stage
+                    if getattr(exc,'code',None)=='ADAPTIVE_REVISION_INVALID':
+                        diagnostics['code']='ADAPTIVE_REVISION_INVALID'
                     runtime.event(db,current,'adaptive.evaluation_failed',diagnostics)
-                    # Only a provider transport-format failure is correctable.
+                    # Only transport format or bounded proposal shape is correctable.
                     # Keep every reservation charged and go through the ordinary
                     # turn/token/deadline checks again; never run a chosen action
                     # or relax canonical/evidence checks on malformed output.
+                    revision_checkpoint=revision_correction_checkpoint(exc,workflow,current)
                     retry_configured='max_retries' in runtime.governance.effective(current,db)['limits']
-                    if retry_configured and (getattr(exc,'status_code',None) in (429,503) or format_correction_checkpoint(exc,workflow,current) is not None):
+                    if retry_configured and (getattr(exc,'status_code',None) in (429,503) or format_correction_checkpoint(exc,workflow,current) is not None or revision_checkpoint is not None):
                         try:
                             runner.reserve(db,current,workflow,None,{'retries':1})
                         except RuntimeFailure as limit_error:
                             block(runtime,db,current,limit_error.code)
                             return runtime.public(current)
+                    if revision_checkpoint is not None and current['adaptive'].get('revision_correction_checkpoint')!=revision_checkpoint:
+                        current['adaptive']['revision_correction_checkpoint']=revision_checkpoint
+                        current['adaptive']['decision_feedback']=dict(code='ADAPTIVE_REVISION_INVALID', validation_stage=stage,
+                            message='The proposed recovery plan was NOT installed and no action was executed. Return a fresh decision. For replan/retrieve_more, proposal must contain exactly actions, completion_criteria and missing_inputs; missing_inputs must be empty and actions must be a nonempty list within plan.constraints.max_actions. Preserve completed actions and all reviewed external actions and bindings exactly. Use request_input for unresolved business inputs. All authority, evidence, schema and budget checks still apply.')
+                        runtime.event(db,current,'adaptive.revision_correction_scheduled',dict(validation_stage=stage,attempt=1))
+                        runtime.save(db,current)
+                        continue
                     checkpoint=format_correction_checkpoint(exc,workflow,current)
                     if checkpoint is not None:
                         if current['adaptive'].get('format_correction_checkpoint')!=checkpoint:

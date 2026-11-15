@@ -137,6 +137,9 @@ def params(workflow,node,run,*,now=None):
             data=result['data']
             result['data']={**data,'report_table_context':tables} if isinstance(data,dict) else {'primary':data,'report_table_context':tables}
             result['instructions']+=' '+TABLE_GUIDANCE
+    if node['kind']=='agent' and action['capability_id'] in {'content.prepare','simpsons.assess'}:
+        from .content_links import supply
+        supply(result)
     if node['kind']=='agent' and action['capability_id'] not in {'content.prepare','simpsons.assess','subway.plan_query','data.plan_query'}:
         from workflow_api.investigation_agents import packet
         sources=[e for dep in action['depends_on'] for e in run.get('task_checkpoints',{}).get(dep,{}).get('result',{}).get('source_evidence',[])]
@@ -168,12 +171,8 @@ def validate_content_tables(workflow,node,output):
 
 
 def content_urls(value):
-    """Read native string values, not JSON-escaped text; trim prose punctuation."""
-    import re
-    if isinstance(value,str):return {u.rstrip('.,;:!?') for u in re.findall(r'https?://[^\s<>"\)\]]+',value)}
-    if isinstance(value,dict):return set().union(*(content_urls(v) for v in value.values())) if value else set()
-    if isinstance(value,list):return set().union(*(content_urls(v) for v in value)) if value else set()
-    return set()
+    from .content_links import urls
+    return urls(value)
 
 
 def validate_content(workflow,node,output,inputs):
@@ -235,6 +234,9 @@ def validate_content(workflow,node,output,inputs):
         error=RuntimeFailure('ACTION_CONTENT_UNVERIFIED','Generated content must use only supplied source references and verified URLs.',422)
         error.invalid_model_output=True;error.validation_field=field;error.validation_hint=hint
         raise error
+    from .content_links import render
+    if not render(output,inputs):
+        invalid('content_urls','Use only the supplied PRAXI_SOURCE_URL tokens. Unknown tokens and invented links cannot be delivered.')
     refs=output.get('source_references',[])
     if not set(refs)<=set(inputs['source_references']) or inputs['source_references'] and not refs:
         invalid('source_references','Copy the exact supplied source reference tokens. Do not invent references or omit all required citations.')

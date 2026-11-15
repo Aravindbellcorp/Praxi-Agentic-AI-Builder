@@ -1,5 +1,6 @@
 """Keyless search and bounded public HTTPS page reading; no business defaults."""
 import hashlib
+import logging
 import http.client
 import ipaddress
 import re
@@ -105,34 +106,73 @@ class SupplierSearchConnector(Connector):
         if self.definition['tool_id']==PAGE['tool_id']:
             return fetch_public_page(inputs['url'],deadline-time.monotonic())
         from ddgs import DDGS
-        for backend in ('auto','bing','duckduckgo'):
-            remaining=deadline-time.monotonic()
-            if remaining<2:break
-            try:
-                from runtime.execution_control import guarded_call, check_execution
+        from runtime.execution_control import check_execution, guarded_call, reserve_retry
+        # The accepted connector/Registry timeout and enclosing run remain bounds.
+        # Leave time to persist SEARCH_UNAVAILABLE rather than racing TOOL_TIMEOUT.
+        deadline -= 1
+        attempts=[]
+        logger=logging.getLogger(__name__)
+        for round_number in range(2):
+            check_execution()
+            if deadline-time.monotonic()<2:break
+            if round_number:
+                reserve_retry()  # Respect explicitly configured retry allowances.
+                until=min(deadline-1,time.monotonic()+1)
+                while time.monotonic()<until:
+                    check_execution();time.sleep(max(0,min(.1,until-time.monotonic())))
+            for backend in ('auto','bing','duckduckgo'):
                 check_execution()
-                def attempt(backend=backend):
-                    # The lock also bounds concurrency when an SDK call ignores its own timeout.
-                    if not self.search_lock.acquire(timeout=max(.01,min(2,deadline-time.monotonic()-5))):
-                        denied('SEARCH_BUSY','A public search is still finishing.',503)
-                    try:
-                        pause=max(0,self.next_search-time.monotonic())
-                        if pause:time.sleep(min(pause,1))
-                        type(self).next_search=time.monotonic()+1
-                        with DDGS(timeout=4) as search:
-                            return search.text(inputs['query'],region=inputs['region'],max_results=inputs['max_results'],backend=backend)
-                    finally:self.search_lock.release()
-                raw=guarded_call(lambda:None,attempt,timeout=min(5,max(.01,remaining-8)),timeout_code='SEARCH_BACKEND_TIMEOUT')
-                check_execution()
-                results=[];seen=set()
-                for r in raw:
-                    url=r.get('href') or r.get('url') or ''
-                    if url in seen or not url.startswith('https://') or len(url)>2000:continue
-                    seen.add(url)
-                    results.append({'title':(r.get('title') or 'Untitled')[:500],'url':url,'snippet':(r.get('body') or '')[:3000]})
-                if results:return {'results':results[:inputs['max_results']]}
-            except RuntimeFailure as error:
-                if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:raise
-                continue
-            except Exception:continue
-        denied('SEARCH_UNAVAILABLE','Bounded search backends returned no usable results; other project sections can continue.',503)
+                remaining=deadline-time.monotonic()
+                if remaining<2:break
+                started=time.monotonic()
+                timeout=min(18,remaining)
+                outcome='backend_error'
+                try:
+                    def attempt(backend=backend,timeout=timeout):
+                        # A timed-out SDK keeps its lock until it really finishes;
+                        # never accumulate overlapping requests to a stuck backend.
+                        if not self.search_lock.acquire(timeout=max(.01,min(2,deadline-time.monotonic()))):
+                            denied('SEARCH_BUSY','A public search is still finishing.',503)
+                        try:
+                            pause=min(max(0,self.next_search-time.monotonic()),max(0,deadline-time.monotonic()))
+                            if pause:time.sleep(pause)
+                            remaining=deadline-time.monotonic()
+                            if remaining<1:denied('SEARCH_BACKEND_TIMEOUT','Search budget exhausted.',503)
+                            type(self).next_search=time.monotonic()+1
+                            with DDGS(timeout=max(.1,min(15,timeout-1,remaining))) as search:
+                                return list(search.text(inputs['query'],region=inputs['region'],max_results=inputs['max_results'],backend=backend))
+                        finally:self.search_lock.release()
+                    raw=guarded_call(lambda:None,attempt,timeout=timeout,timeout_code='SEARCH_BACKEND_TIMEOUT')
+                    check_execution()
+                    results=[];seen=set()
+                    from urllib.parse import urlsplit
+                    for row in raw:
+                        if not isinstance(row,dict):continue
+                        url=row.get('href') or row.get('url') or ''
+                        if not isinstance(url,str) or len(url)>2000 or url in seen:continue
+                        try:
+                            parsed=urlsplit(url)
+                            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None,443):continue
+                        except ValueError:continue
+                        seen.add(url)
+                        title=row.get('title');snippet=row.get('body') or row.get('snippet') or ''
+                        results.append(dict(title=(title if isinstance(title,str) and title else 'Untitled')[:500],url=url,
+                            snippet=(snippet if isinstance(snippet,str) else '')[:3000]))
+                        if len(results)>=inputs['max_results']:break
+                    if results:
+                        logger.info('public_search_attempt backend=%s round=%s outcome=success',backend,round_number+1)
+                        return {'results':results}
+                    outcome='no_usable_results'
+                except RuntimeFailure as error:
+                    if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:raise
+                    outcome='busy' if error.code=='SEARCH_BUSY' else 'timeout'
+                except Exception as error:
+                    name=type(error).__name__.lower()
+                    outcome='rate_limited' if 'ratelimit' in name else 'timeout' if 'timeout' in name else 'backend_error'
+                detail=dict(backend=backend,round=round_number+1,outcome=outcome,elapsed_seconds=round(time.monotonic()-started,3))
+                attempts.append(detail)
+                # Never log query text, URLs, exception messages or internal data.
+                logger.warning('public_search_attempt %s',detail)
+        failure=RuntimeFailure('SEARCH_UNAVAILABLE','Public search backends returned no usable results within the accepted search budget. Completed internal work is preserved; retry the search through recovery.',503)
+        failure.provider_diagnostic=dict(kind='public_search',attempts=attempts)
+        raise failure

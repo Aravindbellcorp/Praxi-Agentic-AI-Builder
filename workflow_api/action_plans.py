@@ -418,7 +418,7 @@ def prepare(composition,auth,body,*,lifecycle_context=None,_revision=None,_plann
             minimum=current[tool_id(a['capability_id'],c)]['definition']['timeout_seconds'] if c['kind']=='tool' else None
             normalize_generated(a,c,minimum_timeout_seconds=minimum)
         if (body.get('automatic_inputs') and body.get('action_plan') is None
-                and a['capability_id']=='data.plan_query' and a.get('budget',{}).get('max_llm_calls')==1):
+                and a['capability_id'] in {'data.plan_query','content.prepare'} and a.get('budget',{}).get('max_llm_calls')==1):
             # Include one pure-model validation correction in the reviewable draft.
             # Existing submitted/reviewed budgets are never increased at runtime.
             a['budget']['max_llm_calls']=2

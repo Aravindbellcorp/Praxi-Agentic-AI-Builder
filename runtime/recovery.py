@@ -14,6 +14,7 @@ CATEGORIES = {
  'stale_metadata': ('refresh_evidence', False, True),
  'incorrect_source_mapping': ('review_mapping', False, True),
  'connector_timeout': ('retry_read', True, False),
+ 'search_unavailable': ('retry_read', True, False),
  'connector_authentication': ('renew_authorization', False, True),
  'revoked_authorization': ('renew_authorization', False, True),
  'conflicting_business_evidence': ('review_conflict', False, True),
@@ -24,6 +25,7 @@ CATEGORIES = {
  'interrupted_read': ('retry_read', True, False),
 }
 CODES = {
+ 'SEARCH_UNAVAILABLE':'search_unavailable','SEARCH_BUSY':'search_unavailable','SEARCH_BACKEND_TIMEOUT':'search_unavailable',
  'DATABASE_BUSY':'storage_contention','INVOCATION_FAILED':'internal_execution_failure','INVALID_USAGE':'internal_execution_failure',
  'MODEL_INVOCATION_FAILED':'model_service_failure','MODEL_PROVIDER_TIMEOUT':'model_service_failure',
  'MODEL_PROVIDER_CONNECTION':'model_service_failure','MODEL_PROVIDER_AUTH':'model_service_failure',
@@ -278,6 +280,13 @@ class RecoveryService:
                 run['node_states'].pop(key,None);run['outputs'].pop(key,None)
             for edge in workflow['edges']:
                 if edge['source'] in downstream:run['edge_states'].pop(edge['edge_id'],None)
+            if (failure['error_code']=='SEARCH_UNAVAILABLE' and node and node.get('tool_id')=='supplier_web_search'
+                    and not node_external_write(workflow,node) and run.get('adaptive',{}).get('kind')=='workflow-investigation'):
+                # Same reviewed run and failed read only; do not replay completed
+                # queries or bypass the evaluator/evidence checks after this read.
+                run['adaptive'].update(status='active',execution_permission=nid)
+                run['adaptive'].pop('blocker',None)
+                run['adaptive_next_action']=nid
             run.pop('worker',None);run.pop('lease_until',None);run.pop('error_code',None)
             from .timing import transition
             transition(run,'queued',rt.clock())

@@ -60,6 +60,10 @@ class GraphRunner:
             # Two pure-model attempts share the already reviewed token/cost cap.
             agent['limits']['max_tokens']=binding['limits']['max_tokens']//2
             agent['limits']['max_estimated_cost_usd']=binding['limits'].get('max_estimated_cost_usd',0)/2
+        if action and action['capability_id']=='content.prepare' and binding['limits']['max_llm_calls']>=2:
+            # Reserve room for one correction inside the reviewed token/cost cap.
+            agent['limits']['max_tokens']=min(agent['limits']['max_tokens'],binding['limits']['max_tokens']//2)
+            agent['limits']['max_estimated_cost_usd']=min(agent['limits'].get('max_estimated_cost_usd',0),binding['limits'].get('max_estimated_cost_usd',0)/2)
         return agent
 
     def invoke_agent_with_feedback(self, adapter, binding, params, run_id, auth, worker, workflow, node, reference):
@@ -105,6 +109,8 @@ class GraphRunner:
                                 error_code=error.code,field=getattr(error,'validation_field','query'),
                                 validation_rule=getattr(error,'validation_hint','')[:400]))
                 raise
+            if list(Draft202012Validator(binding['output_schema']).iter_errors(output)):
+                raise RuntimeFailure('AGENT_OUTPUT_INVALID', 'Rendered content exceeds the registered output schema.')
             return output
         def prepare(item):
             nonlocal attempt_binding
@@ -117,8 +123,9 @@ class GraphRunner:
                 self.runtime.revision(db, run['workflow_id'], run['workflow_version'], auth, run.get('release_bound', False))
                 if elapsed(run,self.runtime.clock()) >= workflow['execution_policy']['limits']['timeout_seconds']:
                     raise RuntimeFailure('RUN_TIMEOUT', 'The run duration is exhausted.')
+                root=next(a for a in workflow['agents'] if a['agent_id']==binding['agent_id'])
                 if any(run['usage'].get(group, {}).get('llm_calls', 0) >= limits['max_llm_calls']
-                       for group, limits in ((binding['agent_id'], binding['limits']),
+                       for group, limits in ((root['agent_id'], root['limits']),
                                              ('workflow', workflow['execution_policy']['limits']))):
                     return False
                 from .action_plans import action_for
@@ -216,7 +223,7 @@ class GraphRunner:
         if run.get('adaptive',{}).get('kind')=='workflow-investigation':
             # Known validation failures have no uncertain external effect. Let
             # the existing evaluator revise unfinished read/reasoning work.
-            if code in {'AGENT_OUTPUT_INVALID','CONNECTOR_INPUT_INVALID','SUBWAY_QUERY_INVALID','SUBWAY_QUERY_TYPE','SUBWAY_QUERY_LIMIT'}:
+            if code in {'AGENT_OUTPUT_INVALID','CONNECTOR_INPUT_INVALID','SUBWAY_QUERY_INVALID','SUBWAY_QUERY_TYPE','SUBWAY_QUERY_LIMIT','SEARCH_UNAVAILABLE'} and not node_external_write(workflow,node):
                 adaptive=run['adaptive']
                 adaptive['recoverable_failures']=adaptive.get('recoverable_failures',0)+1
                 if adaptive['recoverable_failures']<=2:
@@ -668,6 +675,18 @@ class GraphRunner:
                 except RetryableInvocation:
                     output, code = None, 'RETRYABLE_INVOCATION_FAILED'
                 except RuntimeFailure as failure:
+                    diagnostic=getattr(failure,'provider_diagnostic',{})
+                    if kind=='tool' and failure.code=='SEARCH_UNAVAILABLE' and isinstance(diagnostic,dict) and diagnostic.get('kind')=='public_search':
+                        attempts=[]
+                        for item in diagnostic.get('attempts',[])[:6]:
+                            if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
+                                    and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
+                                    and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
+                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds')})
+                        with runtime.store.transaction() as db:
+                            saved=runtime.load(db,run_id,auth,'workflow.execute')
+                            if runtime.owns_execution(saved,worker):
+                                runtime.event(db,saved,'search.unavailable',dict(node_id=node['node_id'],attempts=attempts))
                     if kind == 'agent' and isinstance(getattr(failure, 'model_diagnostic', None), dict):
                         with runtime.store.transaction() as db:
                             saved = runtime.load(db, run_id, auth, 'workflow.execute')
