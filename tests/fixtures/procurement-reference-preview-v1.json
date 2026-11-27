@@ -1,0 +1,679 @@
+{
+  "version": "subway.procurement-approval.reference.v1",
+  "origin": "synthetic_fixture",
+  "mapping_sha256": "df730690d46a86f63e7a121d42506791d835b710b458bec4956aa5f7ae131a2f",
+  "architecture_sha256": "e99551bbf593ab2a75259f6a595ae346a74c8b01e3bd63b21e7d8479bb8ce128",
+  "sources": {
+    "finance": {
+      "customer_id": "subway",
+      "workspace_id": "client-subway",
+      "owner_id": "subway-client",
+      "connection_id": "fixture-finance",
+      "source_instance_id": "synthetic-finance-v2",
+      "snapshot_id": "synthetic-snapshot-1",
+      "schema_version": "fixture-schema-v1",
+      "identity_version": "fixture-identity-v1",
+      "snapshot_sha256": "5b5592e39d98651f699f7d6f487d501e3504481e0e90a9c788a4f67ed509f370",
+      "transform_version": "synthetic-projection-v1"
+    }
+  },
+  "records": [
+    {
+      "source": "finance",
+      "concept_id": "PurchaseOrder",
+      "native_key": {
+        "type": "integer",
+        "value": "1"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/po-a"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "PurchaseOrder",
+      "native_key": {
+        "type": "integer",
+        "value": "2"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/po-b"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "POLine",
+      "native_key": {
+        "type": "integer",
+        "value": "7"
+      },
+      "parent": "0e5979053b8147319a86b55c46e21167c0d3de3d858dfc899ee59c8690a4fc55",
+      "path": "items[]",
+      "index": 0,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/line-a"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "POLine",
+      "native_key": {
+        "type": "integer",
+        "value": "7"
+      },
+      "parent": "04e6f80fb9c0aaba9786fa477e862ebb188935ace7c9c82c333a1831929a4ab4",
+      "path": "items[]",
+      "index": 0,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/line-b"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "GoodsReceipt",
+      "native_key": {
+        "type": "integer",
+        "value": "3"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/receipt"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "ReceiptLine",
+      "native_key": {
+        "type": "integer",
+        "value": "8"
+      },
+      "parent": "e7054e0292c1ed3f8f976fa0a423eef7311d1ec484df02ccebc1edfc41d011ca",
+      "path": "receivedItems[]",
+      "index": 0,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/received-line"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "ApprovalCycle",
+      "native_key": {
+        "type": "integer",
+        "value": "4"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/cycle"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "ApprovalStage",
+      "native_key": {
+        "type": "integer",
+        "value": "5"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/stage-a"
+      }
+    },
+    {
+      "source": "finance",
+      "concept_id": "ApprovalStage",
+      "native_key": {
+        "type": "integer",
+        "value": "6"
+      },
+      "parent": null,
+      "path": null,
+      "index": null,
+      "provenance": {
+        "artifact_sha256": "4d8649c1eb573c5594d5e8977c4174021e54598c5ed77af0d501d2fd3fd6290d",
+        "locator": "synthetic/stage-b"
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "REL_id": "REL0064",
+      "subject_ref": "0e5979053b8147319a86b55c46e21167c0d3de3d858dfc899ee59c8690a4fc55",
+      "target": {
+        "source": "finance",
+        "concept_id": "ApprovalCycle",
+        "native_key": {
+          "type": "integer",
+          "value": "4"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "E821bc963387d"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0064/po-a/cycle"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0064",
+        "source_binding": "finance_v2.purchaseorders",
+        "predicate": "has_approval_cycle",
+        "target_binding": "finance_v2.approvals",
+        "source_field": "approvalId",
+        "source_concept": "PurchaseOrder",
+        "target_concept": "ApprovalCycle",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "native_reference",
+        "cardinality": "source 0..1 target; inverse may have many sources",
+        "reference_stats": {
+          "nonempty_reference_values": 5882,
+          "matched": 5882,
+          "documents_without_nonempty_reference": 10,
+          "source_documents": 5892,
+          "target_documents": 10972,
+          "distinct_matched_targets": 5882,
+          "max_distinct_targets_per_source_document": 1,
+          "max_reference_occurrences_to_one_target": 1
+        },
+        "origin_ids": [
+          "R0072"
+        ],
+        "evidence_ids": [
+          "E821bc963387d"
+        ],
+        "limitations": "Optional/absent references: 10 documents; do not assert mandatory participation.",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0066",
+      "subject_ref": "e7054e0292c1ed3f8f976fa0a423eef7311d1ec484df02ccebc1edfc41d011ca",
+      "target": {
+        "source": "finance",
+        "concept_id": "PurchaseOrder",
+        "native_key": {
+          "type": "integer",
+          "value": "1"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "E6b848c7aa414"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0066/receipt/po-a"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0066",
+        "source_binding": "finance_v2.grns",
+        "predicate": "receives_against",
+        "target_binding": "finance_v2.purchaseorders",
+        "source_field": "purchaseOrderId",
+        "source_concept": "GoodsReceipt",
+        "target_concept": "PurchaseOrder",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "native_reference",
+        "cardinality": "source 0..1 target; inverse may have many sources",
+        "reference_stats": {
+          "nonempty_reference_values": 3119,
+          "matched": 3119,
+          "source_documents": 3119,
+          "target_documents": 5892,
+          "distinct_matched_targets": 2967,
+          "max_distinct_targets_per_source_document": 1,
+          "max_reference_occurrences_to_one_target": 12
+        },
+        "origin_ids": [
+          "R0074"
+        ],
+        "evidence_ids": [
+          "E6b848c7aa414"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0069",
+      "subject_ref": "49e04d301ae6b44e9da908159b559c424e8fe862c6f614616a161f7ec2af2458",
+      "target": {
+        "source": "finance",
+        "concept_id": "ApprovalCycle",
+        "native_key": {
+          "type": "integer",
+          "value": "4"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "Ef9d83a46940f"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0069/stage-a/cycle"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0069",
+        "source_binding": "finance_v2.stages",
+        "predicate": "belongs_to_cycle",
+        "target_binding": "finance_v2.approvals",
+        "source_field": "approvalId",
+        "source_concept": "ApprovalStage",
+        "target_concept": "ApprovalCycle",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "native_reference",
+        "cardinality": "source 0..1 target; inverse may have many sources",
+        "reference_stats": {
+          "nonempty_reference_values": 21863,
+          "matched": 21863,
+          "source_documents": 21863,
+          "target_documents": 10972,
+          "distinct_matched_targets": 10971,
+          "max_distinct_targets_per_source_document": 1,
+          "max_reference_occurrences_to_one_target": 17
+        },
+        "origin_ids": [
+          "R0077"
+        ],
+        "evidence_ids": [
+          "Ef9d83a46940f"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0069",
+      "subject_ref": "dcd2fad782b62638930faf91e6eaf2e0e7d189e95795e0aa1284d231e30c579a",
+      "target": {
+        "source": "finance",
+        "concept_id": "ApprovalCycle",
+        "native_key": {
+          "type": "integer",
+          "value": "4"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "Ef9d83a46940f"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0069/stage-b/cycle"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0069",
+        "source_binding": "finance_v2.stages",
+        "predicate": "belongs_to_cycle",
+        "target_binding": "finance_v2.approvals",
+        "source_field": "approvalId",
+        "source_concept": "ApprovalStage",
+        "target_concept": "ApprovalCycle",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "native_reference",
+        "cardinality": "source 0..1 target; inverse may have many sources",
+        "reference_stats": {
+          "nonempty_reference_values": 21863,
+          "matched": 21863,
+          "source_documents": 21863,
+          "target_documents": 10972,
+          "distinct_matched_targets": 10971,
+          "max_distinct_targets_per_source_document": 1,
+          "max_reference_occurrences_to_one_target": 17
+        },
+        "origin_ids": [
+          "R0077"
+        ],
+        "evidence_ids": [
+          "Ef9d83a46940f"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0149",
+      "subject_ref": "27bf50e38be2f5f7cd3e106a51e572acb9bbeaf8dd3f7849bc60f35c81ed61b0",
+      "target": {
+        "source": "finance",
+        "concept_id": "ApprovalStage",
+        "native_key": {
+          "type": "integer",
+          "value": "5"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "Ee8e315a8f6a7"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0149/cycle/stage-a"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0149",
+        "source_binding": "finance_v2.approvals",
+        "predicate": "references",
+        "target_binding": "finance_v2.stages",
+        "source_field": "stages[]",
+        "source_concept": "ApprovalCycle",
+        "target_concept": "ApprovalStage",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "array_reference",
+        "cardinality": "parent -> 0..many references; element -> 0..1 target",
+        "reference_stats": {
+          "nonempty_reference_values": 21836,
+          "matched": 21836,
+          "documents_without_nonempty_reference": 1,
+          "source_documents": 10972,
+          "target_documents": 21863,
+          "distinct_matched_targets": 21836,
+          "max_distinct_targets_per_source_document": 17,
+          "max_reference_occurrences_to_one_target": 1
+        },
+        "origin_ids": [
+          "NEW15"
+        ],
+        "evidence_ids": [
+          "Ee8e315a8f6a7"
+        ],
+        "limitations": "Parent-array and reverse FK coverage differ; do not equate current pointer arrays with all historical children.",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0149",
+      "subject_ref": "27bf50e38be2f5f7cd3e106a51e572acb9bbeaf8dd3f7849bc60f35c81ed61b0",
+      "target": {
+        "source": "finance",
+        "concept_id": "ApprovalStage",
+        "native_key": {
+          "type": "integer",
+          "value": "6"
+        },
+        "parent": null
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "Ee8e315a8f6a7"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0149/cycle/stage-b"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0149",
+        "source_binding": "finance_v2.approvals",
+        "predicate": "references",
+        "target_binding": "finance_v2.stages",
+        "source_field": "stages[]",
+        "source_concept": "ApprovalCycle",
+        "target_concept": "ApprovalStage",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_populated_reference_match",
+        "relationship_kind": "array_reference",
+        "cardinality": "parent -> 0..many references; element -> 0..1 target",
+        "reference_stats": {
+          "nonempty_reference_values": 21836,
+          "matched": 21836,
+          "documents_without_nonempty_reference": 1,
+          "source_documents": 10972,
+          "target_documents": 21863,
+          "distinct_matched_targets": 21836,
+          "max_distinct_targets_per_source_document": 17,
+          "max_reference_occurrences_to_one_target": 1
+        },
+        "origin_ids": [
+          "NEW15"
+        ],
+        "evidence_ids": [
+          "Ee8e315a8f6a7"
+        ],
+        "limitations": "Parent-array and reverse FK coverage differ; do not equate current pointer arrays with all historical children.",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0157",
+      "subject_ref": "0e5979053b8147319a86b55c46e21167c0d3de3d858dfc899ee59c8690a4fc55",
+      "target": {
+        "source": "finance",
+        "concept_id": "POLine",
+        "native_key": {
+          "type": "integer",
+          "value": "7"
+        },
+        "parent": "0e5979053b8147319a86b55c46e21167c0d3de3d858dfc899ee59c8690a4fc55"
+      },
+      "definition_evidence_tier": "supported_derivation",
+      "instance_evidence_tier": "supported_derivation",
+      "definition_evidence_refs": [
+        "E2e1946d8a3c1"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0157/po-a/line-a"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0157",
+        "source_binding": "finance_v2.purchaseorders",
+        "predicate": "contains_occurrence",
+        "target_binding": "nested:finance_v2.purchaseorders.items[]",
+        "source_field": "purchaseorders.items[]",
+        "source_concept": "PurchaseOrder",
+        "target_concept": "POLine",
+        "semantic_status": "supported_descriptive",
+        "support_level": "observed_nested_population",
+        "relationship_kind": "containment",
+        "cardinality": "parent -> 0..many occurrences",
+        "reference_stats": {
+          "occurrences": 23336
+        },
+        "origin_ids": [
+          "NESTED:purchaseorders.items[]"
+        ],
+        "evidence_ids": [
+          "E2e1946d8a3c1"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0157",
+      "subject_ref": "04e6f80fb9c0aaba9786fa477e862ebb188935ace7c9c82c333a1831929a4ab4",
+      "target": {
+        "source": "finance",
+        "concept_id": "POLine",
+        "native_key": {
+          "type": "integer",
+          "value": "7"
+        },
+        "parent": "04e6f80fb9c0aaba9786fa477e862ebb188935ace7c9c82c333a1831929a4ab4"
+      },
+      "definition_evidence_tier": "supported_derivation",
+      "instance_evidence_tier": "supported_derivation",
+      "definition_evidence_refs": [
+        "E2e1946d8a3c1"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0157/po-b/line-b"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0157",
+        "source_binding": "finance_v2.purchaseorders",
+        "predicate": "contains_occurrence",
+        "target_binding": "nested:finance_v2.purchaseorders.items[]",
+        "source_field": "purchaseorders.items[]",
+        "source_concept": "PurchaseOrder",
+        "target_concept": "POLine",
+        "semantic_status": "supported_descriptive",
+        "support_level": "observed_nested_population",
+        "relationship_kind": "containment",
+        "cardinality": "parent -> 0..many occurrences",
+        "reference_stats": {
+          "occurrences": 23336
+        },
+        "origin_ids": [
+          "NESTED:purchaseorders.items[]"
+        ],
+        "evidence_ids": [
+          "E2e1946d8a3c1"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0160",
+      "subject_ref": "e7054e0292c1ed3f8f976fa0a423eef7311d1ec484df02ccebc1edfc41d011ca",
+      "target": {
+        "source": "finance",
+        "concept_id": "ReceiptLine",
+        "native_key": {
+          "type": "integer",
+          "value": "8"
+        },
+        "parent": "e7054e0292c1ed3f8f976fa0a423eef7311d1ec484df02ccebc1edfc41d011ca"
+      },
+      "definition_evidence_tier": "supported_derivation",
+      "instance_evidence_tier": "supported_derivation",
+      "definition_evidence_refs": [
+        "Ebdf562fb3602"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0160/receipt/received-line"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0160",
+        "source_binding": "finance_v2.grns",
+        "predicate": "contains_occurrence",
+        "target_binding": "nested:finance_v2.grns.receivedItems[]",
+        "source_field": "grns.receivedItems[]",
+        "source_concept": "GoodsReceipt",
+        "target_concept": "ReceiptLine",
+        "semantic_status": "supported_descriptive",
+        "support_level": "observed_nested_population",
+        "relationship_kind": "containment",
+        "cardinality": "parent -> 0..many occurrences",
+        "reference_stats": {
+          "occurrences": 10330
+        },
+        "origin_ids": [
+          "NESTED:grns.receivedItems[]"
+        ],
+        "evidence_ids": [
+          "Ebdf562fb3602"
+        ],
+        "limitations": "",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    },
+    {
+      "REL_id": "REL0164",
+      "subject_ref": "174e7ad81b7832433e523814a8b49a3027baa45779053f30e47a4458d2b57789",
+      "target": {
+        "source": "finance",
+        "concept_id": "POLine",
+        "native_key": {
+          "type": "integer",
+          "value": "7"
+        },
+        "parent": "0e5979053b8147319a86b55c46e21167c0d3de3d858dfc899ee59c8690a4fc55"
+      },
+      "definition_evidence_tier": "verified_reference",
+      "instance_evidence_tier": "verified_reference",
+      "definition_evidence_refs": [
+        "E3cadddc20e83"
+      ],
+      "instance_validation_basis": "synthetic_fixture",
+      "assertion_scope": "test_only",
+      "provenance": {
+        "fixture_locator": "synthetic/REL0164/received-line/line-a"
+      },
+      "definition_validation_extent": {
+        "relationship_id": "REL0164",
+        "source_binding": "nested:finance_v2.grns.receivedItems[]",
+        "predicate": "references_parent_scoped_occurrence",
+        "target_binding": "nested:finance_v2.purchaseorders.items[]",
+        "source_field": "receivedItems[].poItemId scoped by grns.purchaseOrderId",
+        "source_concept": "ReceiptLine",
+        "target_concept": "POLine",
+        "semantic_status": "supported_descriptive",
+        "support_level": "full_parent_scoped_match",
+        "relationship_kind": "parent_scoped_reference",
+        "cardinality": "source occurrence -> 0..1 referenced parent-scoped occurrence",
+        "reference_stats": {
+          "matched_within_parent": 10330
+        },
+        "origin_ids": [
+          "SCOPED:grn_received_item_to_own_po_item"
+        ],
+        "evidence_ids": [
+          "E3cadddc20e83"
+        ],
+        "limitations": "No collection-wide matching of nested IDs.",
+        "join_authority": "none; mapping does not authorize executable joins",
+        "permitted_use": "bounded source description only"
+      }
+    }
+  ],
+  "integrity_sha256": "2506fe15f18e428dd163099dbdeb1e2f43e745c6271b01e02d9ed2cc25bd68c7"
+}

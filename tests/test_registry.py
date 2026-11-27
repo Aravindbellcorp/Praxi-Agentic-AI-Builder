@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import time
 import unittest
+from unittest.mock import Mock, patch
 from jsonschema import Draft202012Validator
 
 from planner import PlannerService
@@ -77,6 +78,63 @@ class RegistryTests(unittest.TestCase):
             output_schema=sheets()['output_schema'],auth=self.admin,workflow_id='workflow_one',workflow_version=1)
         params.update(changes)
         return self.service.assign(**params)
+
+    def test_decision_history_is_bounded_and_reports_eviction(self):
+        self.service = RegistryService(self.policy, decision_history_limit=5)
+        for index in range(20):
+            self.ok(self.service.list_tools(self.admin, request_id=f'req_{index}'))
+        result = self.ok(self.service.decision_records(self.admin))
+        self.assertEqual([item['request_id'] for item in result['items']],
+                         [f'req_{index}' for index in range(15, 20)])
+        self.assertEqual(result['retention_limit'], 5)
+        self.assertEqual(result['discarded_count'], 15)
+        result['items'][0]['policy_inputs']['permissions'].clear()
+        self.assertTrue(self.service._decisions[0]['policy_inputs']['permissions'])
+        self.assertEqual(len(self.service._decisions), 5)
+
+    def test_discovery_reads_policy_once_and_observes_new_restrictions(self):
+        from runtime.execution_control import policy_resolver
+        self.ready()
+        other = sheets(); other['tool_id'] = 'sheets_secondary'
+        self.ok(self.service.register_tool(other, self.admin, 'cred_google_sheets'))
+        resolver = Mock(return_value={'restricted_tools': []})
+        marker = policy_resolver.set(resolver)
+        try:
+            self.assertEqual(len(self.ok(self.service.list_tools(self.admin))['items']), 2)
+            self.assertEqual(resolver.call_count, 1)
+            resolver.return_value = {'restricted_tools': [sheets()['tool_id']]}
+            visible = self.ok(self.service.list_tools(self.admin))['items']
+            self.assertEqual([item['tool_id'] for item in visible], ['sheets_secondary'])
+            self.assertEqual(resolver.call_count, 2)
+            self.assertEqual(self.ok(self.service.list_tools(auth(permissions=['tools.read'], scopes=[])))['items'], [])
+            resolver.reset_mock()
+            capabilities = self.ok(self.service.list_capabilities(self.admin))['items']
+            self.assertEqual(resolver.call_count, 1)
+            self.assertEqual(next(item for item in capabilities if item['capability'] == 'read_spreadsheet')['registered_tool_ids'], ['sheets_secondary'])
+        finally:
+            policy_resolver.reset(marker)
+
+    def test_review_discovery_is_local_and_assignments_still_revalidate(self):
+        from workflow_api.registry_adapter import RegistryAdapter
+        self.ready()
+        adapter = RegistryAdapter(self.service, auto_resolve_planner=True)
+        first = agent()
+        second = agent(agent_id='second_reader')
+        for definition in (first, second):
+            for field in ('name', 'retry_policy', 'guardrails'):
+                definition.pop(field, None)
+        workflow = dict(workflow_id='workflow_one', version=1, agents=[first, second],
+                        tools=[dict(tool_id=sheets()['tool_id'], capability='read_spreadsheet')], metadata={})
+        with patch.object(self.service, 'list_tools', wraps=self.service.list_tools) as discovery:
+            initial = adapter.review(workflow, self.admin)
+            self.assertTrue(initial['ready'], initial)
+            self.assertEqual(discovery.call_count, 1)
+            changed = deepcopy(self.policy); changed.version += 1
+            self.ok(self.service.update_policy(changed, self.admin))
+            reviewed = adapter.review(workflow, self.admin)
+            self.assertEqual(discovery.call_count, 2)
+            self.assertFalse(reviewed['ready'])
+            self.assertIn('STALE_ASSIGNMENT', reviewed['reason_codes'])
 
     def test_agent_contract_negative_fixtures_and_limits(self):
         for name,code in [('incomplete-agent','VALIDATION_FAILED'),('overprivileged-agent','AGENT_NOT_AUTHORIZED'),

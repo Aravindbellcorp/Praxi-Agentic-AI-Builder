@@ -57,11 +57,13 @@ class RegistryAdapter:
         resolved.pop('_registry_approval_auth', None)
         return resolved
 
-    def _tool_candidates(self, capability, auth):
-        response = self.service.list_tools(auth)
-        if response['status'] >= 400:
-            return []
-        candidates = [item for item in response['data'].get('items', [])
+    def _tool_candidates(self, capability, auth, *, items=None):
+        if items is None:
+            response = self.service.list_tools(auth)
+            if response['status'] >= 400:
+                return []
+            items = response['data'].get('items', [])
+        candidates = [item for item in items
                       if item['definition']['capability'] == capability and item['definition']['availability'] == 'enabled']
         risk = {'low': 0, 'medium': 1, 'high': 2, 'critical': 3}
         return sorted(candidates, key=lambda item: (risk.get(item['definition']['risk_level'], 99),
@@ -277,6 +279,16 @@ class RegistryAdapter:
 
     def _review(self, workflow, auth):
         results, issues = [], []
+        discovery = None
+        candidates_by_capability = {}
+        def candidates_for(capability):
+            nonlocal discovery
+            if capability not in candidates_by_capability:
+                if discovery is None:
+                    response = self.service.list_tools(auth)
+                    discovery = response['data'].get('items', []) if response['status'] < 400 else []
+                candidates_by_capability[capability] = self._tool_candidates(capability, auth, items=discovery)
+            return candidates_by_capability[capability]
         refs = {tool['tool_id']: tool for tool in workflow['tools']}
         covered = set()
         if workflow['metadata'].get('unresolved_requirements'):
@@ -286,11 +298,11 @@ class RegistryAdapter:
             if self.auto_resolve_planner:
                 candidates = []
                 for capability in agent['capabilities']:
-                    candidates.extend(self._tool_candidates(capability, auth))
+                    candidates.extend(candidates_for(capability))
                 record = self._ensure_planner_agent(agent, candidates, auth)
                 for capability in agent['capabilities']:
                     ref = next((item for item in workflow['tools'] if item['capability'] == capability), None)
-                    candidate = next((item for item in self._tool_candidates(capability, auth)
+                    candidate = next((item for item in candidates_for(capability)
                                       if ref is None or item['tool_id'] == ref['tool_id']), None)
                     if candidate:
                         definition = candidate['definition']

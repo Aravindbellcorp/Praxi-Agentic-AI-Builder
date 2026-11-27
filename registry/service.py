@@ -5,6 +5,7 @@ trusted server adapter, never copied from planner/request payloads. No external
 connector or model calls are made here.
 """
 from copy import deepcopy
+from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -26,10 +27,16 @@ def timestamp():
 
 
 class RegistryService:
-    def __init__(self, policy):
+    def __init__(self, policy, *, decision_history_limit=1000):
+        if type(decision_history_limit) is not int or not 1 <= decision_history_limit <= 100000:
+            raise ValueError('Registry decision history limit must be between 1 and 100000.')
         self._policy = deepcopy(policy)
         self._agents, self._tools, self._assignments = {}, {}, {}
-        self._decisions = []
+        # This process-local diagnostic history is not the durable run/event log.
+        # Execution checkpoints can generate many decisions per second, including
+        # full assignment schemas. Retaining every check exhausts worker memory.
+        self._decisions = deque(maxlen=decision_history_limit)
+        self._decision_count = 0
         self._lock = RLock()
 
     def _catalog(self):
@@ -74,6 +81,7 @@ class RegistryService:
                 'assignment': deepcopy(result['data'].get('assignment')),
                 'error_details': deepcopy(result['data'].get('error', {}).get('details', {})),
             })
+            self._decision_count += 1
             # A denied subject may contain a secret in its identity; do not log it.
             try:
                 reject_secrets(self._decisions[-1])
@@ -127,16 +135,24 @@ class RegistryService:
 
     def list_capabilities(self, auth, request_id=None):
         def operation():
+            restricted = self._restricted_tools()
             items = [{'capability': capability, 'registered_tool_ids': sorted(
                 tool_id for tool_id, record in self._tools.items()
-                if record['definition']['capability'] == capability and self._can_view(record, auth))}
+                if record['definition']['capability'] == capability and self._can_view(record, auth, restricted))}
                 for capability in sorted(self._catalog())]
             return dict(items=items, has_more=False, next_cursor=None, total=len(items))
         return self._respond(auth, 'tools.read', operation, request_id)
 
-    def _can_view(self, record, auth):
-        from runtime.execution_control import resource_allowed
-        if not resource_allowed(record['definition']['tool_id'], 'tools'):
+    @staticmethod
+    def _restricted_tools():
+        from runtime.execution_control import policy_resolver
+        resolve = policy_resolver.get()
+        return set(resolve().get('restricted_tools', [])) if resolve is not None else set()
+
+    def _can_view(self, record, auth, restricted=None):
+        if restricted is None:
+            restricted = self._restricted_tools()
+        if record['definition']['tool_id'] in restricted:
             return False
         tool = record['definition']
         required = set(tool['permission_scopes'])
@@ -145,9 +161,12 @@ class RegistryService:
 
     def list_tools(self, auth, request_id=None):
         def operation():
+            # One current policy snapshot per atomic discovery, rather than one
+            # new database connection per registered tool. No cross-call cache.
+            restricted = self._restricted_tools()
             items = []
             for tool_id, record in sorted(self._tools.items()):
-                if self._can_view(record, auth):
+                if self._can_view(record, auth, restricted):
                     items.append(dict(tool_id=tool_id, definition=deepcopy(record['definition']),
                         version=record['version'], updated_at=record['updated_at'],
                         workspace_id=record['workspace_id'],
@@ -266,7 +285,11 @@ class RegistryService:
             return deepcopy(self._policy)
 
     def decision_records(self, auth, request_id=None):
-        return self._respond(auth, 'tools.manage', lambda: {'items': deepcopy(self._decisions)}, request_id)
+        return self._respond(auth, 'tools.manage', lambda: {
+            'items': deepcopy(list(self._decisions)),
+            'retention_limit': self._decisions.maxlen,
+            'discarded_count': self._decision_count - len(self._decisions),
+        }, request_id)
 
     def handle(self, request, auth):
         """Accepted discovery request envelope; auth is a separate trusted input."""

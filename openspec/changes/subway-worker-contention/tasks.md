@@ -1,0 +1,5 @@
+- [x] Bound ephemeral decision retention and disclose its window.
+- [x] Reduce redundant policy/discovery reads within each Registry operation.
+- [x] Verify bounded retention, fresh restrictions, permissions and assignments.
+- [x] Validate contracts and affected runtime tests.
+- [x] Back up live files, apply verified patch, restart Subway and inspect health.

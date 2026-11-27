@@ -26,3 +26,17 @@ token.json
 
 # Temporary database folders
 /user=*/
+
+# Local Subway datasets and recording
+/Finance V2 Dump-20261123T063636Z-1-001.zip
+/Ops KPI-20261123T063639Z-1-001.zip
+/PL-20261123T063644Z-1-001.zip
+/sales_master.xlsx
+/subway-23 111453.mp4
+
+# Local Subway datasets and recording
+/Finance V2 Dump-20261123T063636Z-1-001.zip
+/Ops KPI-20261123T063639Z-1-001.zip
+/PL-20261123T063644Z-1-001.zip
+/sales_master.xlsx
+/subway-23 111453.mp4
