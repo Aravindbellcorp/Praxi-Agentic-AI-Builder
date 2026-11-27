@@ -44,7 +44,7 @@ def verify(manifest):
         app=Path(variant['directory'])
         if hashes(app)!=variant['source_hashes']:
             raise ValueError('Candidate source differs from reviewed variant: '+variant['variant'])
-        if verify_gate(app,Path(variant['gate']))!=variant['gate_sha256']:
+        if verify_gate(app,Path(variant['gate']),variant['variant'])!=variant['gate_sha256']:
             raise ValueError('Gate receipt changed')
         metadata=app/'runtime/release.json'
         if hashlib.sha256(metadata.read_bytes()).hexdigest()!=variant['metadata_sha256']:

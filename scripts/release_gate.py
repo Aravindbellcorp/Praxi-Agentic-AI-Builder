@@ -54,17 +54,23 @@ def main():
     parser.add_argument('--architecture-only', action='store_true')
     parser.add_argument('--postgres', action='store_true')
     parser.add_argument('--frontend', action='store_true')
+    parser.add_argument('--variant', choices=['canonical','shared','simpsons','subway'], default='canonical')
     args = parser.parse_args()
     root = args.root.resolve(); args.evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
     result = dict(profile='architecture' if args.architecture_only else 'backend', passed=False,
                   checked_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                  source_digest=source_digest(root), checks=[])
+                  source_digest=source_digest(root), checks=[], variant=args.variant, not_applicable=[])
+    selected_tests=list(BACKEND_TESTS)
+    if args.variant in {'shared','subway'}:
+        tenant_check='tests/test_simpsons_recurring_queries.py::test_real_router_paraphrase_excludes_public_synthesis_from_internal_scope'
+        selected_tests.remove(tenant_check)
+        result['not_applicable'].append({'test':tenant_check,'reason':'Simpsons-only planning module is absent from this preserved deployment variant.'})
     commands = [('architecture', [sys.executable, str(Path(__file__).with_name('check_architecture.py')), '--root', str(root)])]
     if not args.architecture_only:
         commands += [('contracts', [sys.executable, 'scripts/validate_contracts.py']),
                      ('dependencies', [sys.executable, '-m', 'pip', 'check']),
                      ('lock', [sys.executable, 'scripts/check_dependency_locks.py']),
-                     ('backend', [sys.executable, '-m', 'pytest', '-q', *BACKEND_TESTS, '--tb=short', '--disable-warnings'])]
+                     ('backend', [sys.executable, '-m', 'pytest', '-q', *selected_tests, '--tb=short', '--disable-warnings'])]
         if args.postgres:
             if not os.environ.get('BUILDER_TEST_POSTGRES_DSN'):
                 raise SystemExit('PostgreSQL gate requires an explicit isolated BUILDER_TEST_POSTGRES_DSN')

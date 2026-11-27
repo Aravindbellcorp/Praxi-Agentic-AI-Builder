@@ -44,10 +44,12 @@ def hashes(root, kind='backend'):
     return {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in managed(root, kind).items()}
 
 
-def verify_gate(root, receipt):
+def verify_gate(root, receipt, expected_variant=None):
     from scripts.release_gate import source_digest
     gate = json.loads(receipt.read_text())
     checks = {item['name']: item['exit_code'] for item in gate.get('checks', [])}
+    if expected_variant is not None and gate.get('variant') != expected_variant:
+        raise ValueError('Release rejected: gate receipt belongs to a different source variant')
     required = {'architecture', 'contracts', 'dependencies', 'lock', 'backend', 'postgres'}
     if (gate.get('profile') != 'backend' or not gate.get('passed') or
             not required <= checks.keys() or any(checks[name] != 0 for name in required) or
@@ -84,7 +86,7 @@ def main():
     actual = hashes(args.destination, entry['kind'])
     if actual != entry['files']:
         raise ValueError('Reproduced source does not match reviewed variant manifest')
-    receipt = verify_gate(args.destination, args.gate) if args.gate else None
+    receipt = verify_gate(args.destination, args.gate, args.variant) if args.gate else None
     print(json.dumps(dict(revision=revision, variant=args.variant, source_verified=True, gate_sha256=receipt)))
 
 
