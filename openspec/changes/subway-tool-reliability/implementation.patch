@@ -1,0 +1,656 @@
+--- a/runtime/graph.py
++++ b/runtime/graph.py
+@@ -677,12 +677,8 @@
+                 except RuntimeFailure as failure:
+                     diagnostic=getattr(failure,'provider_diagnostic',{})
+                     if kind=='tool' and failure.code=='SEARCH_UNAVAILABLE' and isinstance(diagnostic,dict) and diagnostic.get('kind')=='public_search':
+-                        attempts=[]
+-                        for item in diagnostic.get('attempts',[])[:6]:
+-                            if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
+-                                    and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
+-                                    and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
+-                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds','remaining_seconds','timeout_boundary','fallback') if key in item})
++                        from .search_diagnostics import safe_attempts
++                        attempts=safe_attempts(diagnostic.get('attempts',[]))
+                         with runtime.store.transaction() as db:
+                             saved=runtime.load(db,run_id,auth,'workflow.execute')
+                             if runtime.owns_execution(saved,worker):
+--- a/runtime/search_diagnostics.py
++++ b/runtime/search_diagnostics.py
+@@ -43,3 +43,22 @@
+                 process.wait(timeout=1)
+             except (OSError, TimeoutExpired):
+                 pass
++
++
++def safe_attempts(values):
++    """Only known provider identities, outcomes and bounded scalar timings persist."""
++    import math
++    allowed_backends={'auto','bing','duckduckgo','bing_rss','yahoo','brave'}
++    outcomes={'busy','timeout','backend_error','rate_limited','no_usable_results','backend_unavailable','blocked','no_results','success'}
++    result=[]
++    for item in values[:6] if isinstance(values,list) else []:
++        if not isinstance(item,dict) or item.get('backend') not in allowed_backends or item.get('round') not in (1,2) or item.get('outcome') not in outcomes:continue
++        def seconds(value):return type(value) in (int,float) and math.isfinite(value) and 0<=value<=300
++        if not seconds(item.get('elapsed_seconds')):continue
++        entry={k:item[k] for k in ('backend','round','outcome','elapsed_seconds')}
++        for key in ('remaining_seconds','startup_seconds','provider_seconds'):
++            if seconds(item.get(key)):entry[key]=item[key]
++        if type(item.get('fallback')) is bool:entry['fallback']=item['fallback']
++        if item.get('timeout_boundary') in (None,'attempt','provider','connector'):entry['timeout_boundary']=item.get('timeout_boundary')
++        result.append(entry)
++    return result
+--- a/runtime/search_worker.py
++++ b/runtime/search_worker.py
+@@ -1,28 +1,67 @@
+-"""Disposable DDGS attempt. Input is private stdin; output never includes exceptions."""
++"""Disposable public search. Only bounded results and sanitized timing leave this worker."""
+ import contextlib
+ import json
+ import sys
++import time
++
++
++def rss_search(request):
++    """Fixed public HTTPS RSS endpoint, bounded independently of HTML/SDK parsers."""
++    import httpx
++    import xml.etree.ElementTree as ET
++    from html import unescape
++    import re
++    timeout=max(.1,min(15,request['timeout']))
++    with httpx.Client(timeout=timeout,follow_redirects=False) as client:
++        with client.stream('GET','https://www.bing.com/search',
++                params={'q':request['query'],'format':'rss'},
++                headers={'User-Agent':'MESH-Public-Research/1.0','Accept':'application/rss+xml, application/xml'}) as response:
++            if response.status_code==429:return dict(outcome='rate_limited')
++            if response.status_code in (401,403):return dict(outcome='blocked')
++            if response.status_code!=200:return dict(outcome='backend_error')
++            chunks=[];size=0
++            for chunk in response.iter_bytes():
++                size+=len(chunk)
++                if size>1048576:return dict(outcome='backend_error')
++                chunks.append(chunk)
++    content=b''.join(chunks)
++    if b'<!DOCTYPE' in content.upper() or b'<!ENTITY' in content.upper():return dict(outcome='backend_error')
++    root=ET.fromstring(content)
++    rows=[]
++    for item in root.findall('./channel/item'):
++        title=item.findtext('title') or '';url=item.findtext('link') or ''
++        snippet=unescape(re.sub('<[^>]*>',' ',item.findtext('description') or ''))
++        if not url:continue
++        rows.append(dict(title=title[:500],href=url[:2000],body=' '.join(snippet.split())[:3000]))
++        if len(rows)>=request['max_results']:break
++    return dict(rows=rows) if rows else dict(outcome='no_results')
+ 
+ 
+ def search_request(request):
++    started=time.monotonic();provider_started=started
+     try:
+-        # SDK output must not leak provider bodies or query strings into logs.
+         with contextlib.redirect_stdout(sys.stderr):
+-            from ddgs import DDGS
+-            from ddgs.engines import ENGINES
+-            backend = request['backend']
+-            # DDGS silently substitutes auto for absent/disabled aliases. Refuse it.
+-            if backend not in ENGINES['text']:
+-                return dict(outcome='backend_unavailable')
+-            with DDGS(timeout=request['timeout']) as search:
+-                rows = list(search.text(request['query'], region=request['region'],
+-                    max_results=request['max_results'], backend=backend))
+-        return dict(rows=rows)
++            if request['backend']=='bing_rss':
++                provider_started=time.monotonic();result=rss_search(request)
++            else:
++                from ddgs import DDGS
++                from ddgs.engines import ENGINES
++                backend=request['backend']
++                if backend not in ENGINES['text']:return dict(outcome='backend_unavailable')
++                with DDGS(timeout=request['timeout']) as search:
++                    provider_started=time.monotonic()
++                    rows=list(search.text(request['query'],region=request['region'],max_results=request['max_results'],backend=backend))
++                result=dict(rows=rows) if rows else dict(outcome='no_results')
+     except Exception as error:
+-        name = type(error).__name__.lower()
+-        return dict(outcome='rate_limited' if 'ratelimit' in name else
+-            'timeout' if 'timeout' in name else 'backend_error')
++        name=type(error).__name__.lower()
++        # Inspect only known markers; never return exception text, URLs or bodies.
++        message=str(error).lower()
++        result=dict(outcome='rate_limited' if 'ratelimit' in name or '429' in message else
++            'timeout' if 'timeout' in name else 'blocked' if any(s in message for s in ('403','captcha','challenge')) else
++            'no_results' if 'no results found' in message else 'backend_error')
++    result['worker']=dict(startup_seconds=round(max(0,provider_started-started),3),provider_seconds=round(max(0,time.monotonic()-provider_started),3))
++    return result
+ 
+ 
+-if __name__ == '__main__':
++if __name__=='__main__':
+     sys.stdout.write(json.dumps(search_request(json.loads(sys.stdin.read()))))
+--- a/runtime/supplier_search.py
++++ b/runtime/supplier_search.py
+@@ -95,6 +95,8 @@
+          'emails':{'type':'array','maxItems':20,'items':string(254)},
+          'contact_urls':{'type':'array','maxItems':2,'items':string(2000)},'truncated':{'type':'boolean'}},['url','text','content_sha256','emails']),[],'data.read')
+ for tool in (SEARCH,PAGE):tool['authentication']={'mode':'none','credential_reference_required':False,'scopes':[]}
++
++
+ 
+ 
+ def backend_search(inputs, backend, deadline, diagnostic):
+@@ -159,70 +161,8 @@
+             diagnostic.process = None
+ 
+ 
+-def backend_search(inputs, backend, deadline, diagnostic):
+-    """Kill and reap a stalled SDK before trying another backend."""
+-    import json, os, subprocess, sys
+-    from pathlib import Path
+-    from runtime.execution_control import check_execution
+-    check_execution()
+-    if diagnostic.stopped.is_set():
+-        raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+-    remaining = deadline - time.monotonic()
+-    if remaining <= 0:
+-        raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+-    request = dict(inputs, backend=backend, timeout=max(.1, remaining - .25))
+-    env = {k:v for k,v in os.environ.items() if k in {
+-        'PATH','LANG','LC_ALL','SSL_CERT_FILE','SSL_CERT_DIR','HTTP_PROXY','HTTPS_PROXY','NO_PROXY',
+-        'http_proxy','https_proxy','no_proxy'}}
+-    process = None
+-    try:
+-        # Registration and cancellation are atomic: no process can escape stop().
+-        with diagnostic.lock:
+-            if diagnostic.stopped.is_set() or time.monotonic() >= deadline:
+-                raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+-            process = subprocess.Popen([sys.executable, str(Path(__file__).with_name('search_worker.py'))],
+-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+-                text=True, env=env)
+-            diagnostic.process = process
+-        payload = json.dumps(request)
+-        while True:
+-            remaining = deadline - time.monotonic()
+-            if diagnostic.stopped.is_set():
+-                raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+-            if remaining <= 0:
+-                raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+-            try:
+-                output, _ = process.communicate(input=payload, timeout=min(.1, remaining))
+-                break
+-            except subprocess.TimeoutExpired:
+-                payload = None
+-                # The outer runtime guard checks current authority continuously.
+-                # Standalone calls also honor their context's execution checks.
+-                check_execution()
+-        check_execution()
+-        if diagnostic.stopped.is_set():
+-            raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+-        if time.monotonic() >= deadline:
+-            raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+-        if process.returncode != 0:
+-            return dict(outcome='backend_error')
+-        result = json.loads(output)
+-        if not isinstance(result, dict):
+-            return dict(outcome='backend_error')
+-        return result
+-    finally:
+-        if process is not None:
+-            if process.poll() is None:
+-                process.kill()
+-            process.wait(timeout=1)
+-            for stream in (process.stdin, process.stdout):
+-                if stream is not None:stream.close()
+-        with diagnostic.lock:
+-            diagnostic.process = None
+-
+-
+ # Explicit engines avoid DDGS auto fanout and disabled aliases falling back to auto.
+-SEARCH_BACKENDS = ('yahoo', 'brave', 'duckduckgo')
++SEARCH_BACKENDS = ('bing_rss', 'yahoo', 'brave')
+ 
+ 
+ class SupplierSearchConnector(Connector):
+@@ -280,6 +220,10 @@
+                     check_execution()
+                     if time.monotonic() >= attempt_deadline:
+                         raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT','Search attempt deadline expired.',503)
++                    worker=response.get('worker',{})
++                    for key in ('startup_seconds','provider_seconds'):
++                        value=worker.get(key)
++                        if type(value) in (int,float) and 0<=value<=120:detail[key]=round(value,3)
+                     results=[];seen=set()
+                     from urllib.parse import urlsplit
+                     for row in response.get('rows',[]):
+@@ -299,7 +243,7 @@
+                         detail['outcome']='success'
+                         diagnostic.update(final_reason='success')
+                         return {'results':results}
+-                    detail['outcome']=response.get('outcome') if response.get('outcome') in {'timeout','rate_limited','backend_error','backend_unavailable'} else 'no_usable_results'
++                    detail['outcome']=response.get('outcome') if response.get('outcome') in {'timeout','rate_limited','backend_error','backend_unavailable','blocked','no_results'} else 'no_usable_results'
+                     if detail['outcome']=='timeout':detail['timeout_boundary']='provider'
+                 except RuntimeFailure as error:
+                     if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:
+--- a/workflow_api/google_connection_routes.py
++++ b/workflow_api/google_connection_routes.py
+@@ -82,3 +82,7 @@
+         try:return response(await run_in_threadpool(manager.disconnect,auth,connection_id))
+         except ApiFailure as exc:return failure(exc)
+         except Exception:return failure(ApiFailure('GOOGLE_DISCONNECT_FAILED','Disconnection could not be confirmed. Refresh connection status.',503))
++
++    if env.get('BUILDER_CLIENT_ID')=='subway':
++        from .tool_diagnostics import install as install_diagnostics
++        install_diagnostics(app,service,manager,auth,response,failure)
+--- a/workflow_api/registry_adapter.py
++++ b/workflow_api/registry_adapter.py
+@@ -398,6 +398,7 @@
+         with self._lock:
+             owner=self._assignment_auth(auth)
+             review=self._review(workflow,owner)
++            evidence_updated=False
+             for key,grant in list(self._pending_grants.items()):
+                 if key[:4]!=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version']):continue
+                 evidence=next((c for c in reversed(consents) if c['tool_id']==grant['tool_id'] and c.get('agent_id')==grant['agent_id']),None)
+@@ -406,7 +407,8 @@
+                     retained[grant['approval_fingerprint']]=dict(reference=evidence['approval_id'],expires_at=evidence['expires_at'],approver=evidence['approver'])
+                     response=self.service.update_approval_evidence(retained,self._management_auth(owner))
+                     if response['status']>=400:raise RegistryError('APPROVAL_NOT_AUTHORIZED','The action reviewer cannot authorize this binding.',status=403)
+-            review=self._review(workflow,owner)
++                    evidence_updated=True
++            if evidence_updated:review=self._review(workflow,owner)
+             if any(i['authorization_state'] not in {'authorized','pending_approval'} or set(i.get('reason_codes',[]))-{'APPROVAL_REQUIRED'} for i in review['items']):
+                 raise RegistryError('TOOL_ASSIGNMENT_REQUIRED','Resolve denied or missing Registry assignments.',status=403)
+             prefix=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version'])
+--- a/workflow_api/tool_diagnostics.py
++++ b/workflow_api/tool_diagnostics.py
+@@ -0,0 +1,68 @@
++"""Owned read-only Google probes. Never send mail, create events or edit Sheets."""
++import json
++import re
++import time
++from urllib.parse import quote
++from .service import ApiFailure
++from .google_tools import OwnedToken, GOOGLE, effective_scopes
++from runtime.service import RuntimeFailure
++
++PROVIDERS={'gmail','google_calendar','google_sheets'}
++
++
++def check_google(service,manager,auth,identifier,body,api_factory=None):
++    service.authorize(auth,'list_tools')
++    manager.identity(auth,True)
++    if not isinstance(body,dict) or set(body)-{'provider','calendar_id','spreadsheet_id'} or body.get('provider') not in PROVIDERS:
++        raise ApiFailure('INVALID_REQUEST','Choose Gmail, Calendar or Sheets with only its explicit resource ID.',400)
++    provider=body['provider']
++    if ('calendar_id' in body and provider!='google_calendar') or ('spreadsheet_id' in body and provider!='google_sheets'):
++        raise ApiFailure('INVALID_REQUEST','Use only the resource for the selected provider.',400)
++    token=OwnedToken(manager,auth,identifier)
++    row=token.record()  # Exact owner/account; never choose another account.
++    scopes=effective_scopes(json.loads(row[5]))
++    write_scope={'gmail':'gmail.send','google_calendar':'calendar.events','google_sheets':'spreadsheets'}[provider]
++    result=dict(provider=provider,connection_id=identifier,tested=False,read_verified=False,write_verified=False,
++        write_scope_granted=GOOGLE+write_scope in scopes,resource_verified=False,state='not_tested')
++    if provider=='google_sheets':
++        resource=body.get('spreadsheet_id')
++        if not isinstance(resource,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',resource):
++            return dict(result,state='resource_required',error_code='SHEETS_RESOURCE_REQUIRED')
++        path='spreadsheets/'+quote(resource,safe='')+'?fields=spreadsheetId';scope='spreadsheets.readonly';api_provider='sheets'
++    elif provider=='google_calendar':
++        resource=body.get('calendar_id','primary')
++        if not isinstance(resource,str) or not resource.strip() or len(resource)>500 or any(c in resource for c in '\r\n\x00'):
++            raise ApiFailure('INVALID_REQUEST','Use an explicit calendar ID or primary.',400)
++        path='calendars/'+quote(resource,safe='')+'/events?maxResults=1&fields=kind';scope='calendar.events.readonly';api_provider='calendar'
++    else:
++        path='profile?fields=emailAddress';scope='gmail.readonly';api_provider='gmail'
++    if GOOGLE+scope not in scopes:return dict(result,state='scope_required',error_code='GOOGLE_SCOPE_REQUIRED')
++    from connector_extension.google import GoogleAPI
++    api=(api_factory or GoogleAPI)(token)
++    try:
++        value=api.request(api_provider,'GET',path,[scope],deadline=time.monotonic()+15)
++        if (not isinstance(value,dict) or
++            (provider=='gmail' and value.get('emailAddress','').lower()!=row[4].lower()) or
++            (provider=='google_sheets' and value.get('spreadsheetId')!=resource) or
++            (provider=='google_calendar' and value.get('kind')!='calendar#events')):
++            return dict(result,tested=True,state='verification_failed',error_code='GOOGLE_PROBE_UNVERIFIED')
++        # A read proves connectivity and resource access, never successful future writes.
++        return dict(result,tested=True,read_verified=True,resource_verified=provider!='gmail',state='read_verified')
++    except (RuntimeFailure,ApiFailure) as error:
++        code=error.code if isinstance(error.code,str) and re.fullmatch('[A-Z][A-Z0-9_]{1,99}',error.code) else 'GOOGLE_PROBE_FAILED'
++        return dict(result,tested=True,state='connection_failed',error_code=code)
++    except Exception:
++        return dict(result,tested=True,state='connection_failed',error_code='GOOGLE_PROBE_FAILED')
++
++
++def install(app,service,manager,auth,response,failure):
++    from fastapi import Request
++    from starlette.concurrency import run_in_threadpool
++    @app.post('/integrations/google/connections/{connection_id}/diagnostics')
++    async def diagnostics(connection_id:str,request:Request):
++        try:
++            body=await request.json()
++            return response(await run_in_threadpool(check_google,service,manager,auth,connection_id,body))
++        except ApiFailure as error:return failure(error)
++        except RuntimeFailure as error:return failure(ApiFailure(error.code,str(error),error.status))
++        except Exception:return failure(ApiFailure('GOOGLE_PROBE_FAILED','The read-only tool check could not complete.',503))
+--- a/registry/contracts.py
++++ b/registry/contracts.py
+@@ -1,5 +1,6 @@
+ """Canonical contract validation with privacy-safe errors."""
+ import json
++from functools import lru_cache
+ from pathlib import Path
+ from jsonschema import Draft202012Validator
+ 
+@@ -41,7 +42,7 @@
+         raise RegistryError('VALIDATION_FAILED', f'The {name} contract is invalid.', path or name, details)
+ 
+ 
+-def validate_json_schema(value):
++def _validate_json_schema(value):
+     if not isinstance(value, dict):
+         raise RegistryError('INVALID_SCHEMA', 'A tool or agent schema must be an object.')
+     try:
+@@ -58,3 +59,22 @@
+             for child in item:
+                 check(child)
+     check(value)
++
++
++@lru_cache(maxsize=128)
++def _validated_schema_json(encoded):
++    # Content-only structural validation. No auth, grant, policy or quota is cached.
++    _validate_json_schema(json.loads(encoded))
++
++
++def validate_json_schema(value):
++    if not isinstance(value, dict):
++        raise RegistryError('INVALID_SCHEMA', 'A tool or agent schema must be an object.')
++    try:
++        encoded = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
++    except (TypeError, ValueError, RecursionError):
++        raise RegistryError('INVALID_SCHEMA', 'A tool or agent schema is invalid.') from None
++    # Bound retained schema bytes as well as entry count. Large schemas still validate.
++    if len(encoded.encode('utf-8')) > 65536:
++        return _validate_json_schema(value)
++    return _validated_schema_json(encoded)
+--- a/tests/test_calendar_accuracy_integration.py
++++ b/tests/test_calendar_accuracy_integration.py
+@@ -18,7 +18,7 @@
+   p=propose(goal,ctx)
+   p['actions'][-1]['bindings'].append(bind('generated','event.start',action='content',path=['summary']))
+   return p
+- f.general.planner.provider=SimpleNamespace(plan_actions=wrong_time)
++ f.general.planner.provider=SimpleNamespace(plan_actions=wrong_time,review_requirements=lambda *_:dict(covered_requirements=[],issues=[]))
+  r=router(f,source_free_route());r.env['BUILDER_NATURAL_COMMUNICATION_ENABLED']='1'
+  with original_request(NOW):result=r.handle(f.x.a,dict(objective=goal,request_key='explicit_calendar_accuracy',google_connection_id=f.connection))
+  assert result['state']=='prepared',result
+--- a/tests/test_google_tools.py
++++ b/tests/test_google_tools.py
+@@ -207,8 +207,8 @@
+     from workflow_api.google_tools import install
+     from cryptography.fernet import Fernet
+     case=IntegratedTests('test_native_prompt_to_approved_sends_and_tracking')
+-    case.setUp()
+     try:
++        case.setUp()
+         # Stop only legacy credential mocks: selected execution must obtain real fixture-stored OAuth credentials.
+         case.patches[1].stop();case.patches[2].stop()
+         client=tmp_path/'google-client.json';key=tmp_path/'google-key'
+@@ -228,8 +228,9 @@
+             case.call('validate_workflow',case.ref);case.call('approve_workflow',{**case.ref,'action':'approve'});case.call('approve_workflow',{**case.ref,'action':'publish'})
+             case.service.lifecycle.activate({'request_id':'activate','idempotency_key':'selected_activate','payload':{**case.ref,'triggers':[]}},case.auth)
+             run=case.call('execute_workflow',{**case.ref,'inputs':{}})['run']
++            if run['status']=='queued':run=case.service.runtime_runner.advance(run['run_id'],case.auth)
+             assert run['status']=='completed',run
+-            state=case.procurement.status('local-workspace',case.plan['project_id'])
++            state=case.advance()  # Drain queued children before checking their actual receipts.
+             ingestion=state['actions']['ingestion']
+             events=case.service.runtime_runner.runtime.events(ingestion['run_id'],case.auth)['items']
+             provenance=[e['details']['google_connection'] for e in events if e['event_type']=='node.started' and 'google_connection' in e['details']]
+--- a/tests/test_integrated_procurement.py
++++ b/tests/test_integrated_procurement.py
+@@ -32,7 +32,9 @@
+ 
+ class IntegratedTests(unittest.TestCase):
+     def setUp(self):
+-        root=ROOT/'.local/connector-extension';root.mkdir(exist_ok=True)
++        root=ROOT/'.local/connector-extension';root.mkdir(parents=True,exist_ok=True)
++        state_patch=patch('connector_extension.app.STATE_ROOT',root)
++        state_patch.start();self.addCleanup(state_patch.stop)
+         self.temp=tempfile.TemporaryDirectory(dir=root);self.addCleanup(self.temp.cleanup);self.path=Path(self.temp.name)
+         self.http=ProcurementProviders();self.sequence=0
+         (self.path/'token.json').write_text('{}');(self.path/'config.json').write_text(json.dumps(CONFIG))
+--- a/tests/test_public_search_execution.py
++++ b/tests/test_public_search_execution.py
+@@ -16,13 +16,13 @@
+     connector,clock=search;seen=[]
+     def backend(inputs,name,deadline,diag):
+         seen.append((name,deadline-clock[0]))
+-        if name=='yahoo':
++        if name=='bing_rss':
+             clock[0]=deadline
+             raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT','attempt expired')
+         return dict(rows=result())
+     monkeypatch.setattr('runtime.supplier_search.backend_search',backend)
+     assert connector.execute(None,dict(query='public',region='in-en',max_results=1),'e',clock[0]+30)['results']
+-    assert [v[0] for v in seen]==['yahoo','brave'] and seen[0][1]<=9 and seen[1][1]>0
++    assert [v[0] for v in seen]==['bing_rss','yahoo'] and seen[0][1]<=9 and seen[1][1]>0
+ 
+ 
+ def test_expired_outer_records_no_dispatch(search,monkeypatch):
+--- a/tests/test_schema_validation_cache.py
++++ b/tests/test_schema_validation_cache.py
+@@ -0,0 +1,32 @@
++from copy import deepcopy
++from unittest.mock import patch
++import pytest
++from registry.contracts import validate_json_schema, _validated_schema_json, RegistryError
++
++
++def test_equal_schemas_validate_once_but_mutation_is_rechecked():
++    _validated_schema_json.cache_clear()
++    schema={'type':'object','properties':{'value':{'type':'string'}}}
++    from jsonschema import Draft202012Validator
++    original=Draft202012Validator.check_schema
++    with patch.object(Draft202012Validator,'check_schema',wraps=original) as check:
++        validate_json_schema(schema);validate_json_schema(deepcopy(schema))
++        assert check.call_count==1
++        schema['properties']['value']['type']='invalid'
++        with pytest.raises(RegistryError):validate_json_schema(schema)
++        assert check.call_count==2
++
++
++def test_reference_rejection_is_preserved():
++    for key in ('$ref','$dynamicRef'):
++        with pytest.raises(RegistryError) as error:validate_json_schema({'type':'object','properties':{'child':{key:'#'}}})
++        assert error.value.code=='UNSUPPORTED_SCHEMA'
++
++
++def test_cache_is_bounded_and_oversized_schemas_are_not_retained():
++    _validated_schema_json.cache_clear()
++    for i in range(150):validate_json_schema({'type':'string','title':str(i)})
++    assert _validated_schema_json.cache_info().currsize==128
++    before=_validated_schema_json.cache_info()
++    validate_json_schema({'type':'string','description':'x'*70000})
++    assert _validated_schema_json.cache_info()==before
+--- a/tests/test_search_backends.py
++++ b/tests/test_search_backends.py
+@@ -18,6 +18,7 @@
+ 
+ def test_disabled_primary_falls_back_without_auto_dispatch(search, monkeypatch):
+     connector, clock = search
++    monkeypatch.setattr('runtime.supplier_search.SEARCH_BACKENDS', ('yahoo','brave','duckduckgo'))
+     registry = dict(ENGINES['text']); registry.pop('yahoo')
+     monkeypatch.setitem(ENGINES, 'text', registry)
+     calls = []
+@@ -35,18 +36,19 @@
+ 
+ def test_available_sequence_uses_current_registry():
+     assert 'auto' not in SEARCH_BACKENDS and 'bing' not in SEARCH_BACKENDS
+-    assert all(name in ENGINES['text'] for name in SEARCH_BACKENDS)
++    assert all(name=='bing_rss' or name in ENGINES['text'] for name in SEARCH_BACKENDS)
+ 
+ 
+ def test_worker_provider_failure_is_sanitized(monkeypatch):
+     class SDK:
+         def __init__(self, **kw): raise TimeoutError('PRIVATE provider body')
+     monkeypatch.setattr(ddgs, 'DDGS', SDK)
+-    assert search_request(dict(backend='yahoo', timeout=1)) == dict(outcome='timeout')
++    assert search_request(dict(backend='yahoo', timeout=1))['outcome'] == 'timeout'
+ 
+ 
+ def test_all_missing_engines_fail_without_sdk_dispatch(search, monkeypatch):
+     connector, clock = search
++    monkeypatch.setattr('runtime.supplier_search.SEARCH_BACKENDS', ('yahoo','brave','duckduckgo'))
+     monkeypatch.setitem(ENGINES, 'text', {})
+     monkeypatch.setattr(ddgs, 'DDGS', lambda **kw: pytest.fail('Unsupported engine reached SDK'))
+     monkeypatch.setattr('runtime.supplier_search.backend_search', lambda inputs, backend, deadline, diag: search_request(dict(inputs, backend=backend, timeout=1)))
+--- a/tests/test_search_recovery.py
++++ b/tests/test_search_recovery.py
+@@ -41,7 +41,7 @@
+     sdk(monkeypatch,fn)
+     output=connector.execute(None,dict(query='public procurement',region='in-en',max_results=3),'test',clock[0]+30)
+     assert output['results'][0]['url']=='https://example.org/guide'
+-    assert [c[0] for c in calls]==['yahoo','brave'] and 4<calls[0][1]<=15
++    assert [c[0] for c in calls]==['bing_rss','yahoo'] and 4<calls[0][1]<=15
+     assert connector.timeout==SEARCH['timeout_seconds']==30
+ 
+ 
+@@ -51,7 +51,7 @@
+     with pytest.raises(RuntimeFailure) as caught:
+         connector.execute(None,dict(query='general advice',region='in-en',max_results=1),'test',clock[0]+30)
+     assert caught.value.code=='SEARCH_UNAVAILABLE'
+-    assert calls==['yahoo','brave','duckduckgo']
++    assert calls==['bing_rss','yahoo','brave']
+ 
+ 
+ def test_exhaustion_records_three_sanitized_attempts(search,monkeypatch,caplog):
+--- a/tests/test_search_rss.py
++++ b/tests/test_search_rss.py
+@@ -0,0 +1,53 @@
++import json
++from types import SimpleNamespace
++import pytest
++import httpx
++from runtime.search_worker import rss_search
++from runtime.search_diagnostics import safe_attempts
++
++
++class Response:
++ def __init__(self,content,status=200):self.content,self.status_code=content,status
++ def __enter__(self):return self
++ def __exit__(self,*a):pass
++ def iter_bytes(self):yield self.content
++
++
++def run(monkeypatch,content,status=200):
++ class Client:
++  def __init__(self,**kw):assert kw['follow_redirects'] is False
++  def __enter__(self):return self
++  def __exit__(self,*a):pass
++  def stream(self,method,url,**kw):
++   assert method=='GET' and url=='https://www.bing.com/search'
++   return Response(content,status)
++ monkeypatch.setattr(httpx,'Client',Client)
++ return rss_search(dict(query='public guidance',timeout=3,max_results=1))
++
++
++def test_rss_returns_only_actual_bounded_items(monkeypatch):
++ data=b'<rss><channel><item><title>Public guide</title><link>https://example.org/guide</link><description>Real &amp; cited</description></item><item><link>https://example.org/other</link></item></channel></rss>'
++ result=run(monkeypatch,data)
++ assert result['rows']==[{'title':'Public guide','href':'https://example.org/guide','body':'Real & cited'}]
++
++
++@pytest.mark.parametrize('status,outcome',[(429,'rate_limited'),(403,'blocked'),(302,'backend_error'),(500,'backend_error')])
++def test_rejections_are_not_empty_success(monkeypatch,status,outcome):
++ assert run(monkeypatch,b'private response body',status)=={'outcome':outcome}
++
++
++@pytest.mark.parametrize('content',[b'x'*1048577,b'<!DOCTYPE rss><rss/>',b'<!ENTITY x "bad"><rss/>'])
++def test_oversized_or_entity_content_is_rejected(monkeypatch,content):
++ assert run(monkeypatch,content)=={'outcome':'backend_error'}
++
++
++def test_empty_feed_is_explicit(monkeypatch):
++ assert run(monkeypatch,b'<rss><channel/></rss>')=={'outcome':'no_results'}
++
++
++def test_sanitized_history_preserves_current_backends_without_payloads():
++ values=[dict(backend=b,round=1,outcome='timeout',elapsed_seconds=1,provider_seconds=.2,query='PRIVATE',body='PRIVATE') for b in ['bing_rss','yahoo','brave']]
++ result=safe_attempts(values)
++ assert [i['backend'] for i in result]==['bing_rss','yahoo','brave']
++ assert 'PRIVATE' not in json.dumps(result)
++ values[0]['elapsed_seconds']=float('nan');assert len(safe_attempts(values))==2
+--- a/tests/test_tool_diagnostics.py
++++ b/tests/test_tool_diagnostics.py
+@@ -0,0 +1,72 @@
++import json
++from types import SimpleNamespace
++from unittest.mock import Mock
++import pytest
++from tests.test_google_connections import setup,auth,connect
++from tests.test_google_tools import add_scopes
++from workflow_api.tool_diagnostics import check_google
++from workflow_api.service import ApiFailure
++from runtime.service import RuntimeFailure
++
++
++def service():return SimpleNamespace(authorize=lambda *_:None)
++
++
++@pytest.mark.parametrize('provider,scope,payload,output,endpoint',[
++ ('gmail','gmail.readonly',{}, {'emailAddress':'a@example.com'},'profile?fields=emailAddress'),
++ ('google_calendar','calendar.events',{}, {'kind':'calendar#events'},'calendars/primary/events?maxResults=1&fields=kind'),
++ ('google_sheets','spreadsheets',{'spreadsheet_id':'explicit_sheet'}, {'spreadsheetId':'explicit_sheet'},'spreadsheets/explicit_sheet?fields=spreadsheetId')])
++def test_probes_only_read_exact_owned_resource(setup,provider,scope,payload,output,endpoint):
++ manager,_=setup;r=connect(manager);add_scopes(manager,r['connection_id'],[scope]);calls=[]
++ def factory(token):
++  def request(p,method,path,scopes,**kw):
++   calls.append((method,path));assert token(scopes,5)=='private-access-value';return output
++  return SimpleNamespace(request=request)
++ value=check_google(service(),manager,auth(),r['connection_id'],dict(provider=provider,**payload),factory)
++ assert value['read_verified'] and value['tested'] and not value['write_verified']
++ assert calls==[('GET',endpoint)]
++ assert 'private-' not in json.dumps(value)
++
++
++def test_missing_sheet_resource_and_missing_scope_do_not_call_provider(setup):
++ manager,_=setup;r=connect(manager);factory=Mock(side_effect=AssertionError('No network expected'))
++ result=check_google(service(),manager,auth(),r['connection_id'],{'provider':'google_sheets'},factory)
++ assert result['state']=='resource_required' and not result['tested']
++ result=check_google(service(),manager,auth(),r['connection_id'],{'provider':'google_calendar'},factory)
++ assert result['error_code']=='GOOGLE_SCOPE_REQUIRED' and not result['tested']
++ assert not factory.called
++
++
++def test_foreign_owner_or_untrusted_endpoint_cannot_probe(setup):
++ manager,_=setup;r=connect(manager);factory=Mock()
++ with pytest.raises(ApiFailure):check_google(service(),manager,auth('bob'),r['connection_id'],{'provider':'gmail'},factory)
++ with pytest.raises(ApiFailure):check_google(service(),manager,auth(),r['connection_id'],{'provider':'gmail','endpoint':'https://evil.example'},factory)
++ assert not factory.called
++
++
++def test_wrong_provider_identity_is_not_success(setup):
++ manager,_=setup;r=connect(manager);add_scopes(manager,r['connection_id'],['gmail.readonly'])
++ factory=lambda token:SimpleNamespace(request=lambda *a,**kw:{'emailAddress':'foreign@example.com'})
++ value=check_google(service(),manager,auth(),r['connection_id'],{'provider':'gmail'},factory)
++ assert value['error_code']=='GOOGLE_PROBE_UNVERIFIED' and not value['read_verified'] and not value['write_verified']
++
++
++def test_provider_failure_never_exposes_body(setup):
++ manager,_=setup;r=connect(manager);add_scopes(manager,r['connection_id'],['gmail.readonly'])
++ def request(*a,**kw):raise RuntimeFailure('PROVIDER_HTTP_403','PRIVATE provider body')
++ value=check_google(service(),manager,auth(),r['connection_id'],{'provider':'gmail'},lambda _:SimpleNamespace(request=request))
++ assert value['error_code']=='PROVIDER_HTTP_403' and 'PRIVATE' not in json.dumps(value)
++
++
++def test_diagnostic_route_enforces_owner_and_payload(setup):
++ from fastapi import FastAPI
++ from fastapi.responses import JSONResponse
++ from fastapi.testclient import TestClient
++ from workflow_api.tool_diagnostics import install
++ manager,_=setup;r=connect(manager);app=FastAPI()
++ install(app,service(),manager,auth('bob'),lambda data:JSONResponse({'data':data}),lambda e:JSONResponse({'error_code':e.code},status_code=e.status))
++ with TestClient(app) as client:
++  response=client.post('/integrations/google/connections/'+r['connection_id']+'/diagnostics',json={'provider':'gmail'})
++  assert response.status_code==404
++  response=client.post('/integrations/google/connections/'+r['connection_id']+'/diagnostics',json={'provider':'gmail','endpoint':'https://evil.example'})
++  assert response.status_code==400

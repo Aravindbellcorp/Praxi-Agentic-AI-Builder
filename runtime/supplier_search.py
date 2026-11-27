@@ -97,6 +97,10 @@ PAGE=definition('supplier_read_page','ddgs','read_public_page','Read bounded pub
 for tool in (SEARCH,PAGE):tool['authentication']={'mode':'none','credential_reference_required':False,'scopes':[]}
 
 
+# Explicit engines avoid DDGS auto fanout and disabled aliases falling back to auto.
+SEARCH_BACKENDS = ('yahoo', 'brave', 'duckduckgo')
+
+
 class SupplierSearchConnector(Connector):
     planning_input_defaults = {'region': 'in-en', 'max_results': 5}
     search_lock=threading.Lock()
@@ -106,6 +110,7 @@ class SupplierSearchConnector(Connector):
         if self.definition['tool_id']==PAGE['tool_id']:
             return fetch_public_page(inputs['url'],deadline-time.monotonic())
         from ddgs import DDGS
+        from ddgs.engines import ENGINES
         from runtime.execution_control import check_execution, guarded_call, reserve_retry
         # The accepted connector/Registry timeout and enclosing run remain bounds.
         # Leave time to persist SEARCH_UNAVAILABLE rather than racing TOOL_TIMEOUT.
@@ -120,7 +125,7 @@ class SupplierSearchConnector(Connector):
                 until=min(deadline-1,time.monotonic()+1)
                 while time.monotonic()<until:
                     check_execution();time.sleep(max(0,min(.1,until-time.monotonic())))
-            for backend in ('auto','bing','duckduckgo'):
+            for backend in SEARCH_BACKENDS:
                 check_execution()
                 remaining=deadline-time.monotonic()
                 if remaining<2:break
@@ -129,6 +134,8 @@ class SupplierSearchConnector(Connector):
                 outcome='backend_error'
                 try:
                     def attempt(backend=backend,timeout=timeout):
+                        if backend not in ENGINES['text']:
+                            denied('SEARCH_BACKEND_UNAVAILABLE', 'The explicit search backend is unavailable.', 503)
                         # A timed-out SDK keeps its lock until it really finishes;
                         # never accumulate overlapping requests to a stuck backend.
                         if not self.search_lock.acquire(timeout=max(.01,min(2,deadline-time.monotonic()))):
@@ -164,8 +171,8 @@ class SupplierSearchConnector(Connector):
                         return {'results':results}
                     outcome='no_usable_results'
                 except RuntimeFailure as error:
-                    if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:raise
-                    outcome='busy' if error.code=='SEARCH_BUSY' else 'timeout'
+                    if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY','SEARCH_BACKEND_UNAVAILABLE'}:raise
+                    outcome={'SEARCH_BUSY':'busy','SEARCH_BACKEND_TIMEOUT':'timeout','SEARCH_BACKEND_UNAVAILABLE':'backend_unavailable'}[error.code]
                 except Exception as error:
                     name=type(error).__name__.lower()
                     outcome='rate_limited' if 'ratelimit' in name else 'timeout' if 'timeout' in name else 'backend_error'

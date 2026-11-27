@@ -1,0 +1,7 @@
+- [x] Isolate deployed Subway source and record original file hashes/service PIDs.
+- [x] Reproduce and fix live-runtime search failure with sanitized evidence.
+- [x] Resolve demonstrated Calendar planning/approval defect without weakening gates.
+- [x] Add owned read-only Google connectivity/resource diagnostics and regression coverage.
+- [x] Verify mail/Calendar/Sheets exact receipts, uncertainty and duplicate prevention.
+- [x] Run affected tests/contracts/OpenSpec and review exact deployment scope.
+- [x] Back up and activate Subway only; verify health and preservation; report limits.

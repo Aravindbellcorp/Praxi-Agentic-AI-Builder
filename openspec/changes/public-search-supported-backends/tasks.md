@@ -1,0 +1,6 @@
+- [x] Identify exact failed run, deployed source and installed backend registry.
+- [x] Verify a supported backend with public-only inputs and the deployed child environment.
+- [x] Replace invalid/automatic backend selection and reject silent SDK substitution.
+- [x] Verify fallback, deadline/cancellation, disabled-backend handling and existing working flows.
+- [x] Validate contracts, preserve rollback copies and activate only the tested Subway patch.
+- [x] Record evidence, limitations and untouched historical run status.

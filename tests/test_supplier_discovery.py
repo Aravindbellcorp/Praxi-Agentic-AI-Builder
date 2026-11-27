@@ -190,7 +190,7 @@ class PageTests(unittest.TestCase):
         SupplierSearchConnector.next_search=0
         with patch('ddgs.DDGS',return_value=Fake()),patch('runtime.supplier_search.time.sleep'):
             result=SupplierSearchConnector(SEARCH).execute(None,{'query':'pump suppliers','region':'in-en','max_results':3},'test',__import__('time').monotonic()+20)
-        self.assertEqual(calls,['auto','bing']);self.assertEqual(len(result['results']),1)
+        self.assertEqual(calls,['yahoo','brave']);self.assertEqual(len(result['results']),1)
     def test_private_and_mixed_dns_are_rejected(self):
         for addresses in [['127.0.0.1'],['8.8.8.8','10.0.0.1']]:
             with patch('socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,443)) for ip in addresses]):

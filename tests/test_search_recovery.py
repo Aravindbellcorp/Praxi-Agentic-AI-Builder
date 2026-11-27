@@ -40,7 +40,7 @@ def test_temporary_failure_uses_second_backend_with_longer_bound(search,monkeypa
     sdk(monkeypatch,fn)
     output=connector.execute(None,dict(query='public procurement',region='in-en',max_results=3),'test',clock[0]+30)
     assert output['results'][0]['url']=='https://example.org/guide'
-    assert [c[0] for c in calls]==['auto','bing'] and 4<calls[0][1]<=15
+    assert [c[0] for c in calls]==['yahoo','brave'] and 4<calls[0][1]<=15
     assert connector.timeout==SEARCH['timeout_seconds']==30
 
 
@@ -51,7 +51,7 @@ def test_second_round_recovers_after_empty_or_failed_backends(search,monkeypatch
         return result() if len(calls)==4 else []
     sdk(monkeypatch,fn)
     assert connector.execute(None,dict(query='general advice',region='in-en',max_results=1),'test',clock[0]+30)['results']
-    assert calls==['auto','bing','duckduckgo','auto']
+    assert calls==['yahoo','brave','duckduckgo','yahoo']
 
 
 def test_exhaustion_records_six_sanitized_attempts(search,monkeypatch,caplog):

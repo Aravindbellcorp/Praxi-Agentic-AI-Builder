@@ -1,0 +1,60 @@
+diff --git a/home/raf/agentic-ai-builder/.local/public-search-recovery-20261115/subway/app/runtime/service.py b/home/raf/agentic-ai-builder/.local/subway-approval-restoration-20261127/candidate/runtime/service.py
+index 01678a6..bdbf825 100644
+--- a/home/raf/agentic-ai-builder/.local/public-search-recovery-20261115/subway/app/runtime/service.py
++++ b/home/raf/agentic-ai-builder/.local/subway-approval-restoration-20261127/candidate/runtime/service.py
+@@ -102,15 +102,19 @@ class RuntimeService:
+             verify_composition(db,auth,document)
+         except ApiFailure as exc:raise RuntimeFailure(exc.code,str(exc),exc.status) from None
+         self.workflows.validate_document(document)
++        # Checked runs persist exact action consent. Restore it before readiness
++        # rechecks the Registry, including after process-local evidence is lost.
++        grants = None
++        if checked_run:
++            from workflow_api.checked_execution import assignments
++            grants = assignments(self, db, document, auth)
+         if document.get('metadata',{}).get('validation_report'):
+             from workflow_api.readiness import enforce
+             try:enforce(self.workflows,document,auth,db)
+             except ApiFailure as exc:raise RuntimeFailure(exc.code,str(exc),exc.status) from None
+         reject_secrets(document)
+-        if checked_run:
+-            from workflow_api.checked_execution import assignments
+-            grants=assignments(self,db,document,auth)
+-        else:grants = self.workflows.registry_adapter.execution_assignments(document, auth)
++        if not checked_run:
++            grants = self.workflows.registry_adapter.execution_assignments(document, auth)
+         actual = {(g['agent_id'], g['tool_id']) for g in grants}
+         expected = ({(a['agent_id'],t['tool_id']) for a in document['agents'] for t in document['tools'] if t['capability'] in a['capabilities']} if checked_run else {(a['agent_id'], t) for a in document['agents'] for t in a['allowed_tool_ids']})
+         if actual != expected:
+diff --git a/home/raf/agentic-ai-builder/.local/public-search-recovery-20261115/subway/app/workflow_api/registry_adapter.py b/home/raf/agentic-ai-builder/.local/subway-approval-restoration-20261127/candidate/workflow_api/registry_adapter.py
+index b2c78e0..068fe00 100644
+--- a/home/raf/agentic-ai-builder/.local/public-search-recovery-20261115/subway/app/workflow_api/registry_adapter.py
++++ b/home/raf/agentic-ai-builder/.local/subway-approval-restoration-20261127/candidate/workflow_api/registry_adapter.py
+@@ -269,7 +269,7 @@ class RegistryAdapter:
+                         'approver': deepcopy(auth),
+                     }
+         if pending:
+-            self.service.update_approval_evidence(pending, auth)
++            self.service.merge_approval_evidence(pending, auth)
+         return self._review(workflow, auth)
+ 
+     def review(self, workflow, auth):
+@@ -397,6 +397,18 @@ class RegistryAdapter:
+         """Pending bindings permit planning only; dispatch still requires authorization."""
+         with self._lock:
+             owner=self._assignment_auth(auth)
++            prefix=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version'])
++            # A cached authorization can outlive its process-local approval
++            # evidence. Only verified persisted consent permits reconstructing
++            # that exact binding; other Registry failures remain denied.
++            for key,grant in list(self._grants.items()):
++                if key[:4]!=prefix or not grant.get('approval_required'):continue
++                evidence=next((c for c in reversed(consents) if c['tool_id']==grant['tool_id'] and c.get('agent_id')==grant['agent_id']),None)
++                if evidence is None:continue
++                response=self.service.revalidate_assignment(grant['authorization_reference'],grant['agent_id'],
++                    grant['tool_id'],workflow['workflow_id'],workflow['version'],owner)
++                if response['status']>=400 and response['data'].get('error',{}).get('error_code')=='APPROVAL_REQUIRED':
++                    self._grants.pop(key,None)
+             review=self._review(workflow,owner)
+             evidence_updated=False
+             for key,grant in list(self._pending_grants.items()):
