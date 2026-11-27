@@ -14,6 +14,7 @@ BACKEND_TESTS = [
     'tests/test_phase3_reliability.py', 'tests/test_sqlite_writer_contention.py',
     'tests/test_registry_assignment_refresh.py', 'tests/test_manual_worker_authorization.py',
     'tests/test_phase4_reference.py',
+    'tests/test_public_search_dependencies.py', 'tests/test_search_backends.py', 'tests/test_search_recovery.py', 'tests/test_search_rss.py', 'tests/test_search_deadline.py', 'tests/test_public_search_execution.py',
     'tests/test_execution_controls.py::test_cancel_requires_owner_or_admin_and_tenant',
     'tests/test_business_composition.py::test_cross_tenant_and_changed_control_graph_are_denied',
     'tests/test_integrated_procurement.py::IntegratedTests::test_master_cannot_skip_required_reviews',

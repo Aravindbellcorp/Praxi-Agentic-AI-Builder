@@ -175,6 +175,14 @@ def assess(service, workflow, auth, db, *, semantic=False):
                 issue('Permission/approval required' if pending else 'Missing capability',', '.join(item.get('reason_codes',[])) or item['authorization_state'],task=item.get('agent_id',''),resource=item.get('tool_id') or item.get('capability') or '',blocking=not pending,
                     correction='Obtain the existing exact tool approval.' if pending else 'Assign an available authorized capability in the Registry.')
     except (ApiFailure,RuntimeFailure) as exc:issue('Permission/approval required',str(exc),resource=exc.code)
+    from runtime.executors import adapter_readiness
+    runner = getattr(service, 'runtime_runner', None)
+    for tool in workflow.get('tools', []):
+        adapter = getattr(runner, 'connectors', {}).get(tool['tool_id'])
+        health = adapter_readiness(adapter)
+        if not health['ready']:
+            issue('Missing capability', 'The execution adapter is missing a required runtime dependency or local setup.',
+                  resource=tool['tool_id'], correction='Install the locked runtime dependency profile and recheck adapter diagnostics before running.')
     from .execution_preferences import snapshot
     preferences=snapshot(db,auth,workflow)
     for aid,settings in preferences['agents'].items():

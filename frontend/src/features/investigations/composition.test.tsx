@@ -141,3 +141,21 @@ it('never lets an older status response replace a newer revision of the same run
  expect(newerComposition(newest,older)).toBe(newest);
  older.run!.run_id='new_run';expect(newerComposition(newest,older)).toBe(older);
 });
+
+it('shows one accurate search failure summary while retaining repeat history',()=>{
+ const view=compositionViewSchema.parse(dynamicView('failed'));
+ const task=view.tasks[0]!;task.state='failed';task.result=null;
+ const failure={error_code:'SEARCH_UNAVAILABLE',category:'search_unavailable',affected_task:task.id,source_or_tool:'supplier_web_search',retry_eligible:true,recovery_strategy:'retry_read',human_intervention:false};
+ task.errors=[failure,{...failure}];
+ render(<CompositionInspector view={view} section={task.id} onClose={()=>{}}/>);
+ expect(screen.getByText('Public search did not return usable results within its allowed time. Completed work remains saved.')).toBeVisible();
+ expect(screen.getByText(/2 recorded failures/)).toBeVisible();
+ expect(screen.getByText('Required completion checks')).toBeVisible();
+ expect(screen.getByText(/do not establish that this task passed/)).toBeVisible();
+ expect(screen.queryByText(/requested delivery needs attention/)).toBeNull();
+});
+it('distinguishes missing setup from transient search failure and uncertain writes',async()=>{
+ const {compositionFailureMessage}=await import('@/api/compositions');
+ expect(compositionFailureMessage('SEARCH_DEPENDENCY_UNAVAILABLE')).toContain('missing runtime dependency');
+ expect(compositionFailureMessage('ACTION_EFFECT_UNVERIFIED')).toContain('unconfirmed outcome');
+});

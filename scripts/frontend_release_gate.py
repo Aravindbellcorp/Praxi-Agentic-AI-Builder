@@ -14,9 +14,9 @@ def main():
     args=parser.parse_args();root=args.root.resolve();front=root/'frontend'
     args.evidence.mkdir(parents=True,exist_ok=True)
     before=hashes(root,'frontend');checks=[]
-    commands=[('tests',['npm','run','test','--','src/features/builder/NodeTrace.test.tsx','src/features/runs/StopRun.test.tsx']),
+    commands=[('tests',['npm','run','test','--','src/features/builder/NodeTrace.test.tsx','src/features/runs/StopRun.test.tsx','src/features/investigations/composition.test.tsx','src/features/investigations/reliability.test.tsx']),
               ('types',['npm','run','typecheck']),
-              ('lint',['node','node_modules/eslint/bin/eslint.js','src/features/builder/NodeTrace.tsx','src/features/builder/trace-attempts.ts','src/features/builder/useWorkflowTrace.ts','src/features/builder/NodeTrace.test.tsx','src/domain/types.ts']),
+              ('lint',['node','node_modules/eslint/bin/eslint.js','src/features/builder/NodeTrace.tsx','src/features/builder/trace-attempts.ts','src/features/builder/useWorkflowTrace.ts','src/features/builder/NodeTrace.test.tsx','src/domain/types.ts','src/api/compositions.ts','src/features/investigations/ConnectedPlan.tsx','src/features/investigations/CompositionPanels.tsx']),
               ('build',['npm','run','build'])]
     for name,command in commands:
         with (args.evidence/(name+'.log')).open('w') as log:

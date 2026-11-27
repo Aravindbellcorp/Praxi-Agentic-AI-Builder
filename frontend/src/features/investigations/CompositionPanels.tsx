@@ -9,7 +9,7 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
-import { taskStateLabels, type CompositionView, type CompositionTask } from "@/api/compositions";
+import { compositionFailureMessage, groupedTaskFailures, taskStateLabels, type CompositionView, type CompositionTask } from "@/api/compositions";
 const object = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const words = (s: string) => s.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2");
@@ -391,15 +391,18 @@ export function CompositionInspector({
                   Execution requires current Registry authorization.
                 </p>
               </section>
-              {(task.result?.classification === "query_clarification" ? [] : task.errors).map(
+              {groupedTaskFailures(task.result?.classification === "query_clarification" ? [] : task.errors).map(
                 (e, i) => (
                   <div
                     key={i}
                     role="alert"
                     className="rounded-lg border border-destructive/30 p-3 text-sm"
                   >
-                    <p>{words(e.category)}</p>
-                    <p className="mt-1 text-xs">{words(e.recovery_strategy)}</p>
+                    <p>{compositionFailureMessage(e.error_code)}</p>
+                    <p className="mt-1 text-xs">
+                      {e.count > 1 ? `${e.count} recorded failures. ` : ""}
+                      {e.retry_eligible ? "Read recovery depends on the remaining approved retry allowance." : "Review this issue before retrying."}
+                    </p>
                   </div>
                 ),
               )}
@@ -414,6 +417,8 @@ export function CompositionInspector({
                     ? `${task.required_evidence.length} evidence requirement(s)`
                     : "No separate evidence requirements configured."}
                 </p>
+                <h4 className="font-medium">Required completion checks</h4>
+                <p className="text-xs text-muted-foreground">These describe requirements; they do not establish that this task passed.</p>
                 {task.completion_criteria.map((criterion, i) => (
                   <p key={i} className="text-xs">
                     {criterion}
@@ -434,6 +439,7 @@ export function CompositionInspector({
                     ? { required_evidence: task.required_evidence }
                     : {}),
                   completion_criteria: task.completion_criteria,
+                  errors: task.errors,
                   ...(task.result
                     ? {
                         result: Object.fromEntries(

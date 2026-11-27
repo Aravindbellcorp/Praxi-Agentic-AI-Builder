@@ -97,63 +97,149 @@ PAGE=definition('supplier_read_page','ddgs','read_public_page','Read bounded pub
 for tool in (SEARCH,PAGE):tool['authentication']={'mode':'none','credential_reference_required':False,'scopes':[]}
 
 
+
+
+def backend_search(inputs, backend, deadline, diagnostic):
+    """Kill and reap a stalled SDK before trying another backend."""
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from runtime.execution_control import check_execution
+    check_execution()
+    if diagnostic.stopped.is_set():
+        raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+    request = dict(inputs, backend=backend, timeout=max(.1, remaining - .25))
+    env = {k:v for k,v in os.environ.items() if k in {
+        'PATH','LANG','LC_ALL','SSL_CERT_FILE','SSL_CERT_DIR','HTTP_PROXY','HTTPS_PROXY','NO_PROXY',
+        'http_proxy','https_proxy','no_proxy'}}
+    process = None
+    try:
+        # Registration and cancellation are atomic: no process can escape stop().
+        with diagnostic.lock:
+            if diagnostic.stopped.is_set() or time.monotonic() >= deadline:
+                raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+            process = subprocess.Popen([sys.executable, str(Path(__file__).with_name('search_worker.py'))],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, env=env)
+            diagnostic.process = process
+        payload = json.dumps(request)
+        while True:
+            remaining = deadline - time.monotonic()
+            if diagnostic.stopped.is_set():
+                raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+            if remaining <= 0:
+                raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+            try:
+                output, _ = process.communicate(input=payload, timeout=min(.1, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                payload = None
+                # The outer runtime guard checks current authority continuously.
+                # Standalone calls also honor their context's execution checks.
+                check_execution()
+        check_execution()
+        if diagnostic.stopped.is_set():
+            raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
+        if time.monotonic() >= deadline:
+            raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+        if process.returncode != 0:
+            return dict(outcome='backend_error')
+        result = json.loads(output)
+        if not isinstance(result, dict):
+            return dict(outcome='backend_error')
+        return result
+    finally:
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=1)
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:stream.close()
+        with diagnostic.lock:
+            diagnostic.process = None
+
+
 # Explicit engines avoid DDGS auto fanout and disabled aliases falling back to auto.
-SEARCH_BACKENDS = ('yahoo', 'brave', 'duckduckgo')
+SEARCH_BACKENDS = ('bing_rss', 'yahoo', 'brave')
 
 
 class SupplierSearchConnector(Connector):
     planning_input_defaults = {'region': 'in-en', 'max_results': 5}
-    search_lock=threading.Lock()
-    next_search=0.0
-    def __init__(self,tool):super().__init__(tool,None)
-    def execute(self,grant,inputs,effect_id,deadline):
-        if self.definition['tool_id']==PAGE['tool_id']:
-            return fetch_public_page(inputs['url'],deadline-time.monotonic())
-        from ddgs import DDGS
-        from ddgs.engines import ENGINES
-        from runtime.execution_control import check_execution, guarded_call, reserve_retry
-        # The accepted connector/Registry timeout and enclosing run remain bounds.
-        # Leave time to persist SEARCH_UNAVAILABLE rather than racing TOOL_TIMEOUT.
-        deadline -= 1
-        attempts=[]
-        logger=logging.getLogger(__name__)
-        for round_number in range(2):
-            check_execution()
-            if deadline-time.monotonic()<2:break
-            if round_number:
-                reserve_retry()  # Respect explicitly configured retry allowances.
-                until=min(deadline-1,time.monotonic()+1)
-                while time.monotonic()<until:
-                    check_execution();time.sleep(max(0,min(.1,until-time.monotonic())))
-            for backend in SEARCH_BACKENDS:
-                check_execution()
-                remaining=deadline-time.monotonic()
-                if remaining<2:break
-                started=time.monotonic()
-                timeout=min(18,remaining)
-                outcome='backend_error'
+    search_lock = threading.Lock()
+    next_search = 0.0
+
+    def __init__(self, tool):super().__init__(tool, None)
+
+    def adapter_readiness(self):
+        """Check local installation only; discovery must never perform a search."""
+        from importlib.util import find_spec
+        required = ('ddgs', 'primp', 'lxml') if self.definition['tool_id'] == SEARCH['tool_id'] else ()
+        ready = all(find_spec(name) is not None for name in required)
+        return dict(ready=ready, error_code=None if ready else 'SEARCH_DEPENDENCY_UNAVAILABLE')
+
+    def execute(self, grant, inputs, effect_id, deadline):
+        health = self.adapter_readiness()
+        if not health['ready']:
+            raise RuntimeFailure(health['error_code'], 'Public search runtime dependencies are unavailable. Install the locked public-research profile before retrying.', 503)
+        if self.definition['tool_id'] == PAGE['tool_id']:
+            return fetch_public_page(inputs['url'], deadline-time.monotonic())
+        from runtime.execution_control import check_execution, invocation_deadline
+        from runtime.search_diagnostics import current_search, SearchDiagnostic
+        diagnostic = current_search.get() or SearchDiagnostic()
+        enclosing = invocation_deadline.get()
+        deadline = min(deadline, enclosing) if enclosing is not None else deadline
+        # Preserve the Registry cap; retain time for cleanup and durable reporting.
+        deadline -= 3
+        logger = logging.getLogger(__name__)
+        diagnostic.update(final_reason='searching')
+        backends = SEARCH_BACKENDS
+        try:
+            for index, backend in enumerate(backends):
+                started = time.monotonic()
+                remaining = deadline-started
+                if remaining < .5:break
+                # Equal shares ensure a stalled primary leaves time for fallback.
+                attempt_deadline = min(deadline, started + remaining/(len(backends)-index))
+                detail = dict(backend=backend, round=1, outcome='started', elapsed_seconds=0,
+                    remaining_seconds=round(max(0, remaining),3), timeout_boundary=None,
+                    fallback=index > 0)
+                detail['_started']=started
+                diagnostic.append(detail)
+                locked = False
                 try:
-                    def attempt(backend=backend,timeout=timeout):
-                        if backend not in ENGINES['text']:
-                            denied('SEARCH_BACKEND_UNAVAILABLE', 'The explicit search backend is unavailable.', 503)
-                        # A timed-out SDK keeps its lock until it really finishes;
-                        # never accumulate overlapping requests to a stuck backend.
-                        if not self.search_lock.acquire(timeout=max(.01,min(2,deadline-time.monotonic()))):
-                            denied('SEARCH_BUSY','A public search is still finishing.',503)
-                        try:
-                            pause=min(max(0,self.next_search-time.monotonic()),max(0,deadline-time.monotonic()))
-                            if pause:time.sleep(pause)
-                            remaining=deadline-time.monotonic()
-                            if remaining<1:denied('SEARCH_BACKEND_TIMEOUT','Search budget exhausted.',503)
-                            type(self).next_search=time.monotonic()+1
-                            with DDGS(timeout=max(.1,min(15,timeout-1,remaining))) as search:
-                                return list(search.text(inputs['query'],region=inputs['region'],max_results=inputs['max_results'],backend=backend))
-                        finally:self.search_lock.release()
-                    raw=guarded_call(lambda:None,attempt,timeout=timeout,timeout_code='SEARCH_BACKEND_TIMEOUT')
                     check_execution()
+                    if time.monotonic() >= attempt_deadline:
+                        raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.',503)
+                    locked = self.search_lock.acquire(timeout=max(0,min(.5,attempt_deadline-time.monotonic())))
+                    if not locked:
+                        detail['outcome']='busy'
+                        continue
+                    pause = min(max(0,type(self).next_search-time.monotonic()),max(0,attempt_deadline-time.monotonic()))
+                    while pause > 0:
+                        time.sleep(min(.1,pause));check_execution()
+                        pause=min(max(0,type(self).next_search-time.monotonic()),max(0,attempt_deadline-time.monotonic()))
+                    check_execution()
+                    if diagnostic.stopped.is_set():
+                        raise RuntimeFailure('EXECUTION_STOPPED','Public search was stopped.')
+                    if time.monotonic() >= attempt_deadline:
+                        raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT','Search attempt deadline expired.',503)
+                    type(self).next_search = time.monotonic()+1
+                    response = backend_search(inputs, backend, attempt_deadline, diagnostic)
+                    check_execution()
+                    if time.monotonic() >= attempt_deadline:
+                        raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT','Search attempt deadline expired.',503)
+                    if response.get('outcome') == 'dependency_unavailable':
+                        detail['outcome'] = 'dependency_unavailable'
+                        raise RuntimeFailure('SEARCH_DEPENDENCY_UNAVAILABLE', 'Public search runtime dependencies are unavailable. Install the locked public-research profile before retrying.', 503)
+                    worker=response.get('worker',{})
+                    for key in ('startup_seconds','provider_seconds'):
+                        value=worker.get(key)
+                        if type(value) in (int,float) and 0<=value<=120:detail[key]=round(value,3)
                     results=[];seen=set()
                     from urllib.parse import urlsplit
-                    for row in raw:
+                    for row in response.get('rows',[]):
                         if not isinstance(row,dict):continue
                         url=row.get('href') or row.get('url') or ''
                         if not isinstance(url,str) or len(url)>2000 or url in seen:continue
@@ -167,19 +253,31 @@ class SupplierSearchConnector(Connector):
                             snippet=(snippet if isinstance(snippet,str) else '')[:3000]))
                         if len(results)>=inputs['max_results']:break
                     if results:
-                        logger.info('public_search_attempt backend=%s round=%s outcome=success',backend,round_number+1)
+                        detail['outcome']='success'
+                        diagnostic.update(final_reason='success')
                         return {'results':results}
-                    outcome='no_usable_results'
+                    detail['outcome']=response.get('outcome') if response.get('outcome') in {'timeout','rate_limited','backend_error','backend_unavailable','blocked','no_results'} else 'no_usable_results'
+                    if detail['outcome']=='timeout':detail['timeout_boundary']='provider'
                 except RuntimeFailure as error:
-                    if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY','SEARCH_BACKEND_UNAVAILABLE'}:raise
-                    outcome={'SEARCH_BUSY':'busy','SEARCH_BACKEND_TIMEOUT':'timeout','SEARCH_BACKEND_UNAVAILABLE':'backend_unavailable'}[error.code]
-                except Exception as error:
-                    name=type(error).__name__.lower()
-                    outcome='rate_limited' if 'ratelimit' in name else 'timeout' if 'timeout' in name else 'backend_error'
-                detail=dict(backend=backend,round=round_number+1,outcome=outcome,elapsed_seconds=round(time.monotonic()-started,3))
-                attempts.append(detail)
-                # Never log query text, URLs, exception messages or internal data.
-                logger.warning('public_search_attempt %s',detail)
-        failure=RuntimeFailure('SEARCH_UNAVAILABLE','Public search backends returned no usable results within the accepted search budget. Completed internal work is preserved; retry the search through recovery.',503)
-        failure.provider_diagnostic=dict(kind='public_search',attempts=attempts)
-        raise failure
+                    if error.code not in {'SEARCH_BACKEND_TIMEOUT','SEARCH_BUSY'}:
+                        if error.code != 'SEARCH_DEPENDENCY_UNAVAILABLE':
+                            detail['outcome']='cancelled' if error.code=='EXECUTION_STOPPED' else 'denied'
+                        diagnostic.update(final_reason=error.code)
+                        raise
+                    detail['outcome']='busy' if error.code=='SEARCH_BUSY' else 'timeout'
+                    detail['timeout_boundary']='attempt' if error.code=='SEARCH_BACKEND_TIMEOUT' else None
+                except Exception:
+                    detail['outcome']='backend_error'
+                finally:
+                    if locked:self.search_lock.release()
+                    detail.update(elapsed_seconds=round(max(0,time.monotonic()-started),3),
+                        remaining_seconds=round(max(0,deadline-time.monotonic()),3))
+                    detail.pop('_started',None)
+                    logger.warning('public_search_attempt %s',detail)
+            diagnostic.update(final_reason='deadline_exhausted' if time.monotonic()>=deadline else 'backends_exhausted')
+            failure=RuntimeFailure('SEARCH_UNAVAILABLE',
+                'Public search returned no usable results within its deadline. Completed internal work is preserved; bounded read recovery requires remaining approved retry, call and time budgets.',503)
+            failure.provider_diagnostic=diagnostic.snapshot()
+            raise failure
+        finally:
+            diagnostic.stop()

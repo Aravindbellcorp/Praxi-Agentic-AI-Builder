@@ -27,7 +27,7 @@ import { api } from "@/api/client";
 import { GoogleAccountSelect } from "@/features/workflows/GoogleWorkflowConnection";
 import { useBackend } from "@/api/state";
 import { type ActionDocument, receiptLinks } from "@/api/orchestration";
-import { newerComposition, type CompositionView } from "@/api/compositions";
+import { compositionFailureMessage, newerComposition, type CompositionView } from "@/api/compositions";
 import { ApiFeedback, isWorkflowReview } from "@/features/workflows/ApiFeedback";
 import { SavedDetails, Outcome } from "./LifecyclePanels";
 import { CompositionCanvas } from "./CompositionCanvas";
@@ -510,15 +510,7 @@ function ScopedConnectedPlan({
           {displayView.run?.error_code && !needsQueryDefinition && !automation &&
             !(displayView.run.error_code === 'ACTION_EFFECT_UNVERIFIED' && Object.values(deliveryInstances).some((item) => /extension_sheets_(create|create_report|add_tabs)$/.test(String(item["capability_id"] ?? '')))) && (
             <p role="alert">
-              {(doc?.["overview_intent"] as Record<string, unknown> | undefined)?.[
-                "communication"
-              ] ? (
-                "A requested delivery needs attention. Confirmed email and Calendar results remain saved. Check the delivery status before retrying an action."
-              ) : (
-                <>
-                  Execution: {displayView.run.error_code}. {displayView.recovery.reason}
-                </>
-              )}
+              {compositionFailureMessage(displayView.run.error_code)}
             </p>
           )}
           {displayView.run?.approvals

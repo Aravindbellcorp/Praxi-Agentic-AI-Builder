@@ -13,6 +13,20 @@ _CONTRACT = schema('execution')['$defs']
 _log = logging.getLogger(__name__)
 
 
+def adapter_readiness(adapter):
+    """Optional server-owned local setup check; never dispatch provider work."""
+    check = getattr(adapter, 'adapter_readiness', None)
+    if not callable(check):
+        return dict(ready=True, error_code=None)
+    try:
+        health = check()
+        if isinstance(health, dict) and type(health.get('ready')) is bool:
+            return dict(ready=health['ready'], error_code=None if health['ready'] else 'ADAPTER_DEPENDENCY_UNAVAILABLE')
+    except Exception:
+        pass
+    return dict(ready=False, error_code='ADAPTER_READINESS_FAILED')
+
+
 def request(*, kind, auth, run_id, step_id, invocation_id, registered_id,
             registered_version, inputs, limits, attempt=1, parent_invocation_id=None,
             operation_id=None, source_lineage=None):
@@ -126,13 +140,15 @@ class ToolExecutor(InvocationExecutor):
                           and type(getattr(adapter, 'external_write', None)) is bool)
             operation = EXTERNAL.get(definition['capability'])
             scoped = callable(getattr(adapter, 'external_write_for_workflow', None))
+            health = adapter_readiness(adapter)
             if compatible and operation and not scoped and (operation[1] != 'read') != adapter.external_write:
                 compatible = False
+            ready = enabled and compatible and health['ready']
+            error_code = ('TOOL_NOT_ENABLED' if not enabled else
+                          ('ADAPTER_INCOMPATIBLE' if adapter is not None else 'CONNECTOR_NOT_CONFIGURED') if not compatible else
+                          health['error_code'])
             items.append(dict(tool_id=record['tool_id'], version=record['version'],
-                status='ready' if enabled and compatible else 'disabled',
-                error_code=None if enabled and compatible else
-                    ('ADAPTER_INCOMPATIBLE' if adapter is not None else 'CONNECTOR_NOT_CONFIGURED')
-                    if enabled else 'TOOL_NOT_ENABLED',
+                status='ready' if ready else 'disabled', error_code=error_code,
                 external_write=getattr(adapter, 'external_write', None) if compatible and not scoped else None,
                 effect_classification='workflow-scoped' if scoped else 'static'))
         return items

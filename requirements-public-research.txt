@@ -1,0 +1,2 @@
+# Keyless search fallbacks; install with the repository constraints.
+ddgs>=9,<10

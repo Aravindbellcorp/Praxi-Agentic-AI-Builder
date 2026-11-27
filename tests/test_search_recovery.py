@@ -20,18 +20,19 @@ def search(monkeypatch):
 
 
 def sdk(monkeypatch,fn):
-    class SDK:
-        def __init__(self,**kwargs):self.timeout=kwargs['timeout']
-        def __enter__(self):return self
-        def __exit__(self,*_):pass
-        def text(self,query,**kwargs):return fn(self,query,kwargs)
-    monkeypatch.setattr('ddgs.DDGS',SDK)
+    def backend(inputs,backend,deadline,diagnostic):
+        try:
+            rows=fn(SimpleNamespace(timeout=max(.1,deadline-time.monotonic()-.25)),inputs['query'],dict(backend=backend))
+            return dict(rows=rows)
+        except TimeoutError:
+            return dict(outcome='timeout')
+    monkeypatch.setattr('runtime.supplier_search.backend_search',backend)
 
 
 def result():return [{'title':'Public guide','href':'https://example.org/guide','body':'Public snippet'}]
 
 
-def test_temporary_failure_uses_second_backend_with_longer_bound(search,monkeypatch):
+def test_temporary_failure_uses_bounded_fallback(search,monkeypatch):
     connector,clock=search;calls=[]
     def fn(client,q,kw):
         calls.append((kw['backend'],client.timeout))
@@ -40,42 +41,42 @@ def test_temporary_failure_uses_second_backend_with_longer_bound(search,monkeypa
     sdk(monkeypatch,fn)
     output=connector.execute(None,dict(query='public procurement',region='in-en',max_results=3),'test',clock[0]+30)
     assert output['results'][0]['url']=='https://example.org/guide'
-    assert [c[0] for c in calls]==['yahoo','brave'] and 4<calls[0][1]<=15
+    assert [c[0] for c in calls]==['bing_rss','yahoo'] and 4<calls[0][1]<=15
     assert connector.timeout==SEARCH['timeout_seconds']==30
 
 
-def test_second_round_recovers_after_empty_or_failed_backends(search,monkeypatch):
+def test_connector_uses_one_bounded_round_recovery_is_durable(search,monkeypatch):
     connector,clock=search;calls=[]
-    def fn(client,q,kw):
-        calls.append(kw['backend'])
-        return result() if len(calls)==4 else []
-    sdk(monkeypatch,fn)
-    assert connector.execute(None,dict(query='general advice',region='in-en',max_results=1),'test',clock[0]+30)['results']
-    assert calls==['yahoo','brave','duckduckgo','yahoo']
+    sdk(monkeypatch,lambda client,q,kw:calls.append(kw['backend']) or [])
+    with pytest.raises(RuntimeFailure) as caught:
+        connector.execute(None,dict(query='general advice',region='in-en',max_results=1),'test',clock[0]+30)
+    assert caught.value.code=='SEARCH_UNAVAILABLE'
+    assert calls==['bing_rss','yahoo','brave']
 
 
-def test_exhaustion_records_six_sanitized_attempts(search,monkeypatch,caplog):
+def test_exhaustion_records_three_sanitized_attempts(search,monkeypatch,caplog):
     connector,clock=search
     def fn(*_):raise TimeoutError('PRIVATE raw query/credential')
     sdk(monkeypatch,fn)
     with pytest.raises(RuntimeFailure) as caught:connector.execute(None,dict(query='PRIVATE raw query',region='in-en',max_results=1),'test',clock[0]+30)
     error=caught.value;assert error.code=='SEARCH_UNAVAILABLE'
     attempts=error.provider_diagnostic['attempts']
-    assert len(attempts)==6 and all(a['outcome']=='timeout' for a in attempts)
+    assert len(attempts)==3 and all(a['outcome']=='timeout' for a in attempts)
     assert 'PRIVATE' not in str(error.provider_diagnostic)+caplog.text
     classified=classify(error.code,source='supplier_web_search')
     assert classified['retry_eligible'] and not classified['human_intervention']
     assert not classify(error.code,external_write=True)['retry_eligible']
 
 
-def test_explicit_retry_limit_is_respected(search,monkeypatch):
+def test_fallback_does_not_spend_a_durable_retry(search,monkeypatch):
     from runtime.execution_control import retry_reserver
     connector,clock=search;calls=[]
     sdk(monkeypatch,lambda *args:(calls.append(1) or []))
-    def denied():raise RuntimeFailure('GOVERNANCE_BUDGET_EXHAUSTED','No retry allowance')
-    marker=retry_reserver.set(denied)
+    marker=retry_reserver.set(lambda:pytest.fail('Recovery belongs to the durable graph'))
     try:
-        with pytest.raises(RuntimeFailure,match='No retry allowance'):connector.execute(None,dict(query='public advice',region='in-en',max_results=1),'test',clock[0]+30)
+        with pytest.raises(RuntimeFailure) as caught:
+            connector.execute(None,dict(query='public advice',region='in-en',max_results=1),'test',clock[0]+30)
+        assert caught.value.code=='SEARCH_UNAVAILABLE'
     finally:retry_reserver.reset(marker)
     assert len(calls)==3
 

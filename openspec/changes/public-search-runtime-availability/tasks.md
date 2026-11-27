@@ -1,0 +1,4 @@
+- [x] Inspect actual failed run and deployed SDK availability.
+- [x] Implement dependency profile, readiness and accurate failure presentation.
+- [ ] Verify focused backend/frontend checks and genuine public search.
+- [ ] Deploy isolated release, preserve state and approvals, verify live diagnostics.

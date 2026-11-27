@@ -21,6 +21,9 @@ export function preparationGapMessage(gap:Record<string,unknown>) {
 }
 
 export function compositionFailureMessage(code: string | null) {
+ if(['SEARCH_UNAVAILABLE','SEARCH_BUSY','SEARCH_BACKEND_TIMEOUT'].includes(code??'')) return 'Public search did not return usable results within its allowed time. Completed work remains saved.';
+ if(['SEARCH_DEPENDENCY_UNAVAILABLE','ADAPTER_DEPENDENCY_UNAVAILABLE'].includes(code??'')) return 'Public search requires a missing runtime dependency. Workspace setup must be repaired before retrying.';
+ if(code==='ACTION_EFFECT_UNVERIFIED') return 'An external action has an unconfirmed outcome. Check its saved receipt and provider status before retrying.';
  if(code==='INVESTIGATION_AGENT_REFERENCE') return 'Execution stopped because the agent summary contained an unsupported or missing source citation.';
  if(code==='INVESTIGATION_AGENT_OUTPUT') return 'Execution stopped because the agent summary did not match the required result format.';
  if(code==='DATABASE_BUSY') return 'Execution stopped because the application database was busy.';
@@ -31,4 +34,15 @@ export function compositionFailureMessage(code: string | null) {
 /** Accept persisted revisions monotonically within a run. */
 export function newerComposition(previous:CompositionView|null,next:CompositionView):CompositionView {
  return previous?.composition_id===next.composition_id&&previous?.run?.run_id===next.run?.run_id&&(previous.sequence??0)>(next.sequence??0)?previous:next;
+}
+
+/** Summarize repeated failures without deleting any durable attempt history. */
+export function groupedTaskFailures(errors: CompositionTask['errors']) {
+ const groups=new Map<string,CompositionTask['errors'][number]&{count:number}>();
+ for(const error of errors) {
+  const key=JSON.stringify([error.error_code,error.category,error.source_or_tool,error.recovery_strategy,error.retry_eligible,error.human_intervention]);
+  const previous=groups.get(key);
+  groups.set(key,{...error,count:(previous?.count??0)+1});
+ }
+ return [...groups.values()];
 }

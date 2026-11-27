@@ -1,4 +1,5 @@
 -r requirements.txt
+-r requirements-public-research.txt
 # Keep the accepted planner's OpenAI SDK constraint; avoid CrewAI 1.15's SDK v2 requirement.
 crewai==1.0.0
 opentelemetry-sdk>=1.30,<2
