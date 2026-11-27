@@ -638,7 +638,6 @@
         "workflow_api/business_investigations.py",
         "workflow_api/business_ontology_routes.py",
         "workflow_api/business_planning.py",
-        "workflow_api/calendar_intent.py",
         "workflow_api/calendar_recovery.py",
         "workflow_api/capability_contracts.py",
         "workflow_api/checked_execution.py",
@@ -1253,6 +1252,7 @@
         "workflow_api/business_sources.py": "142283018dfb741afd72d219845b8776304b8e882bb3fc4d20f5543d17022991",
         "workflow_api/business_warranty.py": "bd0382b6a6a81deef7448337a74d15ba261a925208b743e0cf8a1af7dbcbe7fa",
         "workflow_api/business_warranty_reference.py": "1965a76c6bca36261f06fcb12c3ce9a0a094d28b514f73156ae67f336b16fc18",
+        "workflow_api/calendar_intent.py": "71e14e1eae20f1a781d8e649f95ffbcf975819ebcbfb7e93eb613593ca59fca3",
         "workflow_api/calendar_occurrences.py": "ef1658e9d713e763b65ef840f5297620bfe6d8bb8bd9b9451d6bb3a7fb151f05",
         "workflow_api/capability_contracts.py": "76e35669407f6c9364a01d9f140bf1cf4e4b97c57f1c714fae0b39108c22da93",
         "workflow_api/client_isolation.py": "40faf37c9ac30065161f8ad773a869ba1fb260938d567eb43d63754f4c6c0f17",
@@ -1374,7 +1374,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/shared.patch",
-      "patch_sha256": "514014a728b5d58ef0179f4e8efb2a0d625ae74b9c6d91429cc0c9f73c492cdb"
+      "patch_sha256": "e99e0d0d670f8fe54f052d97d6b963467ee2bf5152cd24600c8e2e366c601df2"
     },
     "simpsons": {
       "changed_paths": [
