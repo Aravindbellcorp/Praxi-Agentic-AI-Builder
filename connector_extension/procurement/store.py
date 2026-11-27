@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parent
-STATE_ROOT = ROOT.parents[1] / '.local/connector-extension'
+STATE_ROOT = Path(os.environ.get('BUILDER_PROJECT_ROOT', ROOT.parents[1])) / '.local/connector-extension'
 SCHEMA = json.loads((ROOT/'contracts/v1/records.schema.json').read_text())
 STATES = json.loads((ROOT/'contracts/v1/states.json').read_text())
 KINDS = ('project', 'boq_item', 'vendor', 'rfq', 'quotation', 'award',

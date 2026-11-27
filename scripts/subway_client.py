@@ -70,6 +70,10 @@ if __name__ == '__main__':
     if env.get('BUILDER_CLIENT_ID') != 'subway':
         raise SystemExit('Use the Subway configuration.')
     # Prevent imported modules from loading shared credentials or configuration.
+    # Preserve only this operator-owned filesystem setting across credential isolation.
+    project_root = os.environ.get('BUILDER_PROJECT_ROOT')
+    if project_root and 'BUILDER_PROJECT_ROOT' not in env:
+        env['BUILDER_PROJECT_ROOT'] = project_root
     for key in list(os.environ):
         if key.startswith(('BUILDER_', 'OPENAI_', 'GOOGLE_', 'GMAIL_', 'SMTP_', 'SLACK_')):
             del os.environ[key]

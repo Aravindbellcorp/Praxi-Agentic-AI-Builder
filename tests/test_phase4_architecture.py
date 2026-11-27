@@ -76,3 +76,19 @@ def test_gate_digest_hashes_source_inside_private_release_directories(tmp_path):
     path.parent.mkdir(parents=True);path.write_text('VALUE = 1\n')
     before=source_digest(root);path.write_text('VALUE = 2\n')
     assert source_digest(root)!=before
+
+
+def test_operator_data_root_retains_procurement_containment(tmp_path):
+    import os,json
+    env={**os.environ,'BUILDER_PROJECT_ROOT':str(tmp_path)}
+    code="""from pathlib import Path
+import os
+from connector_extension.procurement.store import ProcurementStore,ProcurementError,STATE_ROOT
+assert STATE_ROOT == Path(os.environ['BUILDER_PROJECT_ROOT'])/'.local/connector-extension'
+store=ProcurementStore(STATE_ROOT/'native-test')
+try:ProcurementStore(Path(os.environ['BUILDER_PROJECT_ROOT'])/'outside')
+except ProcurementError as exc:assert exc.code=='STATE_PATH_INVALID'
+else:raise AssertionError('Containment guard was bypassed')
+"""
+    result=subprocess.run([sys.executable,'-c',code],cwd=ROOT,env=env,capture_output=True,text=True)
+    assert result.returncode==0,result.stderr

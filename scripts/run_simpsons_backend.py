@@ -18,6 +18,10 @@ def configured_environment(path, role):
             env[key] = json.loads(raw)
     if env.get('BUILDER_CLIENT_ID') != 'simpsons':
         raise ValueError('Use the private Simpsons backend configuration.')
+    # Preserve only this operator-owned filesystem setting across credential isolation.
+    project_root = os.environ.get('BUILDER_PROJECT_ROOT')
+    if project_root and 'BUILDER_PROJECT_ROOT' not in env:
+        env['BUILDER_PROJECT_ROOT'] = project_root
     for key in list(os.environ):
         if key.startswith(('BUILDER_', 'GOOGLE_', 'GMAIL_', 'SMTP_', 'OPENAI_', 'SLACK_')):
             del os.environ[key]
