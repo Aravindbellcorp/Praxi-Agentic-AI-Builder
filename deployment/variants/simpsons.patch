@@ -9319,22 +9319,7 @@
 -pyshacl==0.40.2
 --- a/runtime/graph.py
 +++ b/runtime/graph.py
-@@ -662,8 +662,12 @@
-                     retry_after = getattr(failure,'retry_after',None)
-                     diagnostic=getattr(failure,'provider_diagnostic',{})
-                     if kind=='tool' and failure.code=='SEARCH_UNAVAILABLE' and isinstance(diagnostic,dict) and diagnostic.get('kind')=='public_search':
--                        from .search_diagnostics import safe_attempts
--                        attempts=safe_attempts(diagnostic.get('attempts',[]))
-+                        attempts=[]
-+                        for item in diagnostic.get('attempts',[])[:6]:
-+                            if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
-+                                    and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
-+                                    and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
-+                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds','remaining_seconds','timeout_boundary','fallback') if key in item})
-                         with runtime.store.transaction() as db:
-                             saved=runtime.load(db,run_id,auth,'workflow.execute')
-                             if runtime.owns_execution(saved,worker):
-@@ -672,12 +676,6 @@
+@@ -672,12 +672,6 @@
                                  saved.setdefault('search_diagnostics',{})[node['node_id']]=dict(attempts=attempts,
                                      timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason'))
                                  runtime.save(db,saved)
@@ -9347,7 +9332,7 @@
                      if kind=='agent' and getattr(failure,'invalid_model_output',False) and getattr(failure,'validation_field',None)!='query':
                          with runtime.store.transaction() as db:
                              saved=runtime.load(db,run_id,auth,'workflow.execute')
-@@ -742,7 +740,7 @@
+@@ -742,7 +736,7 @@
                              self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)
                              continue
                      if code:

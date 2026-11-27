@@ -797,7 +797,7 @@
         "runtime/executors.py": "3321c3a65e816ac85bfeac59cdfec92c61a12d856b606c281d1f18c36c6fe6bb",
         "runtime/expressions.py": "48d854d0c7e70d51458555160dc1f522fef11ee2595ef3b058cc2e0a9dc27e03",
         "runtime/governance.py": "6fb0d668460410eab6d6cf501c120e4d83ee1027986d315b1bafd3b4b8562b91",
-        "runtime/graph.py": "5f7bbc4538fdd99a0c867125ebf19240ba3218fc484e1993d272486df2ad4155",
+        "runtime/graph.py": "4947aec76393b6cde0ade16800fa52085b79128f903c7c9e3ab194bcf2d20be8",
         "runtime/handoffs.py": "2d6d19786f98e8c943e7de39c07af434025e5dfdcbeb2ce8618aa8ab50048996",
         "runtime/history.py": "e23629fc39a3b2ac00d9912ee4969b986b39d40306948a965268131ff5a7ddec",
         "runtime/memory.py": "3e544de691cfe1c6d161f0f9af027f8aa29a6687ec74e203fde52b18cf15e6d0",
@@ -1380,7 +1380,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/shared.patch",
-      "patch_sha256": "4b8eb60339b671f52b9ba808a622a3b8055be9e33205c5fade20a5bdd1770608"
+      "patch_sha256": "f293f54773db60c53e771b5011329823b59da35b4f9a573aeef8b0a39a6043e2"
     },
     "simpsons": {
       "changed_paths": [
@@ -1589,7 +1589,7 @@
         "runtime/executors.py": "3321c3a65e816ac85bfeac59cdfec92c61a12d856b606c281d1f18c36c6fe6bb",
         "runtime/expressions.py": "48d854d0c7e70d51458555160dc1f522fef11ee2595ef3b058cc2e0a9dc27e03",
         "runtime/governance.py": "3a239d2383913ca0721c8cc0e606d4f5af20130feae8ae34e70c7ce8e8c64b52",
-        "runtime/graph.py": "68ccef7f11790fa016ee52a61077a55e8dad7bcff29b1dda1dd8af34545eb0a7",
+        "runtime/graph.py": "cef25441decb565c5b09d60f47df0660b4e49bf2d021908ae109448aa2202d59",
         "runtime/handoffs.py": "2d6d19786f98e8c943e7de39c07af434025e5dfdcbeb2ce8618aa8ab50048996",
         "runtime/history.py": "e23629fc39a3b2ac00d9912ee4969b986b39d40306948a965268131ff5a7ddec",
         "runtime/memory.py": "3e544de691cfe1c6d161f0f9af027f8aa29a6687ec74e203fde52b18cf15e6d0",
@@ -2205,7 +2205,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/simpsons.patch",
-      "patch_sha256": "a22a4b247076ff8784188c5e7097034887e3a82948a872a10ad8c23caf71a70b"
+      "patch_sha256": "c0ec929e8e346b9522865cab984508f9f80a4fd0d561f274b6fc6251c8c065cc"
     },
     "subway": {
       "changed_paths": [

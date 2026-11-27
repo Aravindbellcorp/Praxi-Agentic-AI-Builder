@@ -9559,15 +9559,6 @@
          from .recovery import classify,node_external_write
          workflow = self.runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
          node = next((n for n in workflow['nodes'] if n['node_id'] == node_id), {})
-@@ -231,7 +213,7 @@
-         if run.get('adaptive',{}).get('kind')=='workflow-investigation':
-             # Known validation failures have no uncertain external effect. Let
-             # the existing evaluator revise unfinished read/reasoning work.
--            if code in {'AGENT_OUTPUT_INVALID','CONNECTOR_INPUT_INVALID','SUBWAY_QUERY_INVALID','SUBWAY_QUERY_TYPE','SUBWAY_QUERY_LIMIT','SEARCH_UNAVAILABLE'} and not node_external_write(workflow,node):
-+            if code in {'AGENT_OUTPUT_INVALID','CONNECTOR_INPUT_INVALID','SUBWAY_QUERY_INVALID','SUBWAY_QUERY_TYPE','SUBWAY_QUERY_LIMIT'}:
-                 adaptive=run['adaptive']
-                 adaptive['recoverable_failures']=adaptive.get('recoverable_failures',0)+1
-                 if adaptive['recoverable_failures']<=2:
 @@ -279,7 +261,7 @@
              return deepcopy(frozen['payload'])
          if workflow is not None:
