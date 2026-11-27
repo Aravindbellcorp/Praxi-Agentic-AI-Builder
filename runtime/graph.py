@@ -662,16 +662,16 @@ class GraphRunner:
                     retry_after = getattr(failure,'retry_after',None)
                     diagnostic=getattr(failure,'provider_diagnostic',{})
                     if kind=='tool' and failure.code=='SEARCH_UNAVAILABLE' and isinstance(diagnostic,dict) and diagnostic.get('kind')=='public_search':
-                        attempts=[]
-                        for item in diagnostic.get('attempts',[])[:6]:
-                            if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
-                                    and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
-                                    and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
-                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds')})
+                        from .search_diagnostics import safe_attempts
+                        attempts=safe_attempts(diagnostic.get('attempts',[]))
                         with runtime.store.transaction() as db:
                             saved=runtime.load(db,run_id,auth,'workflow.execute')
                             if runtime.owns_execution(saved,worker):
-                                runtime.event(db,saved,'search.unavailable',dict(node_id=node['node_id'],attempts=attempts))
+                                runtime.event(db,saved,'search.unavailable',dict(node_id=node['node_id'],attempts=attempts,
+                                    timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason')))
+                                saved.setdefault('search_diagnostics',{})[node['node_id']]=dict(attempts=attempts,
+                                    timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason'))
+                                runtime.save(db,saved)
                     if kind == 'agent' and isinstance(getattr(failure, 'model_diagnostic', None), dict):
                         with runtime.store.transaction() as db:
                             saved = runtime.load(db, run_id, auth, 'workflow.execute')
@@ -703,6 +703,10 @@ class GraphRunner:
                         run['action_instances'][node['node_id']].update(verification_state='pending',observed_spreadsheet_id=observed_sheet)
                     if original_code:
                         run['action_instances'][node['node_id']]['verification_error_code']=original_code
+                    if code=='SEARCH_UNAVAILABLE' and kind=='tool':
+                        from .recovery import retry_public_search
+                        if retry_public_search(self,db,run,workflow,node,agent,adapter):
+                            return runtime.public(run)
                     from .retry_policy import eligible, delay
                     if (eligible(code, retry_safe=getattr(adapter,'retry_safe',False), external_write=getattr(adapter,'external_write',False)) and
                             node['node_id'] not in workflow['metadata'].get('dynamic_delegation', {}) and
@@ -732,7 +736,7 @@ class GraphRunner:
                         else:
                             code = 'RETRY_EXHAUSTED'
                     security_stop = bool(code and (code.endswith(('_DENIED', '_RESTRICTED', '_NOT_AUTHORIZED', '_TIMEOUT')) or code in {'READ_ONLY_VIOLATION', 'APPROVAL_REQUIRED', 'APPROVAL_EXPIRED', 'APPROVER_REVOKED', 'ACTION_OUTCOME_UNKNOWN', 'ACTION_RECEIPT_INVALID', 'INVOCATION_PAYLOAD_CONFLICT', 'ACTION_EFFECT_UNVERIFIED', 'GOVERNANCE_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'RETRY_EXHAUSTED'}))
-                    if code and not security_stop and workflow['error_policy']['on_runtime_error'] == 'branch' and code not in {'SMTP_DELIVERY_UNCERTAIN', 'MODEL_INVOCATION_FAILED', 'MODEL_PROVIDER_TIMEOUT', 'MODEL_PROVIDER_CONNECTION', 'MODEL_PROVIDER_AUTH', 'MODEL_PROVIDER_RATE_LIMIT', 'MODEL_PROVIDER_UNAVAILABLE', 'MODEL_REQUEST_REJECTED', 'UNKNOWN_INVOCATION_RESULT','ACTION_EFFECT_UNVERIFIED'}:
+                    if code and not security_stop and workflow['error_policy']['on_runtime_error'] == 'branch' and code not in {'SMTP_DELIVERY_UNCERTAIN', 'MODEL_INVOCATION_FAILED', 'MODEL_PROVIDER_TIMEOUT', 'MODEL_PROVIDER_CONNECTION', 'MODEL_PROVIDER_AUTH', 'MODEL_PROVIDER_RATE_LIMIT', 'MODEL_PROVIDER_UNAVAILABLE', 'MODEL_REQUEST_REJECTED', 'UNKNOWN_INVOCATION_RESULT','ACTION_EFFECT_UNVERIFIED','SEARCH_UNAVAILABLE'}:
                         outcome = node.get('configuration', {}).get('error_outcome')
                         if outcome and any(edge.get('outcome') == outcome for edge in self.outgoing(workflow, node['node_id'])):
                             self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)

@@ -87,7 +87,8 @@ def test_real_graph_recovers_only_search_preserving_internal_and_approvals(conne
         return dict(rows=result())
     monkeypatch.setattr('runtime.supplier_search.backend_search',provider)
     req=deepcopy(f.request);req['request_key']='search_recovery_'+str(limit)+str(always_fail)
-    req['constraints']=dict(max_actions=16,max_seconds=86400,max_llm_calls=32,max_tool_calls=16,max_retries=limit)
+    from workflow_api.action_bindings import SCHEMA
+    req['constraints']=dict(max_actions=16,max_seconds=SCHEMA['properties']['constraints']['properties']['max_seconds']['maximum'],max_llm_calls=32,max_tool_calls=16,max_retries=limit)
     req['user_values'].update(public_query='general procurement approval best practices',region='in-en',count=1)
     search=action('public','tool.supplier_web_search',[bind('literal','query','public_query'),bind('literal','region','region'),bind('literal','max_results','count')],['read'])
     search['budget'].update(max_retries=limit,max_tool_calls=limit+1)

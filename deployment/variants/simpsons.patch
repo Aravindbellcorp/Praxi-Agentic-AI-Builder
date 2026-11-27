@@ -9319,49 +9319,35 @@
 -pyshacl==0.40.2
 --- a/runtime/graph.py
 +++ b/runtime/graph.py
-@@ -667,17 +667,15 @@
-                             if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
-                                     and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
-                                     and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
--                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds')})
+@@ -662,8 +662,12 @@
+                     retry_after = getattr(failure,'retry_after',None)
+                     diagnostic=getattr(failure,'provider_diagnostic',{})
+                     if kind=='tool' and failure.code=='SEARCH_UNAVAILABLE' and isinstance(diagnostic,dict) and diagnostic.get('kind')=='public_search':
+-                        from .search_diagnostics import safe_attempts
+-                        attempts=safe_attempts(diagnostic.get('attempts',[]))
++                        attempts=[]
++                        for item in diagnostic.get('attempts',[])[:6]:
++                            if (isinstance(item,dict) and item.get('backend') in ('auto','bing','duckduckgo')
++                                    and item.get('round') in (1,2) and item.get('outcome') in ('busy','timeout','backend_error','rate_limited','no_usable_results')
++                                    and type(item.get('elapsed_seconds')) in (int,float) and 0<=item['elapsed_seconds']<=300):
 +                                attempts.append({key:item[key] for key in ('backend','round','outcome','elapsed_seconds','remaining_seconds','timeout_boundary','fallback') if key in item})
                          with runtime.store.transaction() as db:
                              saved=runtime.load(db,run_id,auth,'workflow.execute')
                              if runtime.owns_execution(saved,worker):
--                                runtime.event(db,saved,'search.unavailable',dict(node_id=node['node_id'],attempts=attempts))
+@@ -672,12 +676,6 @@
+                                 saved.setdefault('search_diagnostics',{})[node['node_id']]=dict(attempts=attempts,
+                                     timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason'))
+                                 runtime.save(db,saved)
 -                    if kind == 'agent' and isinstance(getattr(failure, 'model_diagnostic', None), dict):
 -                        with runtime.store.transaction() as db:
 -                            saved = runtime.load(db, run_id, auth, 'workflow.execute')
 -                            if runtime.owns_execution(saved, worker):
 -                                runtime.event(db, saved, 'model.invocation_failed', dict(node_id=node['node_id'], error_code=failure.code,
 -                                    **failure.model_diagnostic))
-+                                runtime.event(db,saved,'search.unavailable',dict(node_id=node['node_id'],attempts=attempts,
-+                                    timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason')))
-+                                saved.setdefault('search_diagnostics',{})[node['node_id']]=dict(attempts=attempts,
-+                                    timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason'))
-+                                runtime.save(db,saved)
                      if kind=='agent' and getattr(failure,'invalid_model_output',False) and getattr(failure,'validation_field',None)!='query':
                          with runtime.store.transaction() as db:
                              saved=runtime.load(db,run_id,auth,'workflow.execute')
-@@ -703,6 +701,10 @@
-                         run['action_instances'][node['node_id']].update(verification_state='pending',observed_spreadsheet_id=observed_sheet)
-                     if original_code:
-                         run['action_instances'][node['node_id']]['verification_error_code']=original_code
-+                    if code=='SEARCH_UNAVAILABLE' and kind=='tool':
-+                        from .recovery import retry_public_search
-+                        if retry_public_search(self,db,run,workflow,node,agent,adapter):
-+                            return runtime.public(run)
-                     from .retry_policy import eligible, delay
-                     if (eligible(code, retry_safe=getattr(adapter,'retry_safe',False), external_write=getattr(adapter,'external_write',False)) and
-                             node['node_id'] not in workflow['metadata'].get('dynamic_delegation', {}) and
-@@ -732,13 +734,13 @@
-                         else:
-                             code = 'RETRY_EXHAUSTED'
-                     security_stop = bool(code and (code.endswith(('_DENIED', '_RESTRICTED', '_NOT_AUTHORIZED', '_TIMEOUT')) or code in {'READ_ONLY_VIOLATION', 'APPROVAL_REQUIRED', 'APPROVAL_EXPIRED', 'APPROVER_REVOKED', 'ACTION_OUTCOME_UNKNOWN', 'ACTION_RECEIPT_INVALID', 'INVOCATION_PAYLOAD_CONFLICT', 'ACTION_EFFECT_UNVERIFIED', 'GOVERNANCE_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'RETRY_EXHAUSTED'}))
--                    if code and not security_stop and workflow['error_policy']['on_runtime_error'] == 'branch' and code not in {'SMTP_DELIVERY_UNCERTAIN', 'MODEL_INVOCATION_FAILED', 'MODEL_PROVIDER_TIMEOUT', 'MODEL_PROVIDER_CONNECTION', 'MODEL_PROVIDER_AUTH', 'MODEL_PROVIDER_RATE_LIMIT', 'MODEL_PROVIDER_UNAVAILABLE', 'MODEL_REQUEST_REJECTED', 'UNKNOWN_INVOCATION_RESULT','ACTION_EFFECT_UNVERIFIED'}:
-+                    if code and not security_stop and workflow['error_policy']['on_runtime_error'] == 'branch' and code not in {'SMTP_DELIVERY_UNCERTAIN', 'MODEL_INVOCATION_FAILED', 'MODEL_PROVIDER_TIMEOUT', 'MODEL_PROVIDER_CONNECTION', 'MODEL_PROVIDER_AUTH', 'MODEL_PROVIDER_RATE_LIMIT', 'MODEL_PROVIDER_UNAVAILABLE', 'MODEL_REQUEST_REJECTED', 'UNKNOWN_INVOCATION_RESULT','ACTION_EFFECT_UNVERIFIED','SEARCH_UNAVAILABLE'}:
-                         outcome = node.get('configuration', {}).get('error_outcome')
-                         if outcome and any(edge.get('outcome') == outcome for edge in self.outgoing(workflow, node['node_id'])):
+@@ -742,7 +740,7 @@
                              self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)
                              continue
                      if code:
@@ -9449,15 +9435,7 @@
   'SUBWAY_ASSESSMENT_INVALID':'incorrect_source_mapping','SUBWAY_QUERY_INVALID':'incorrect_source_mapping',
   'SUBWAY_ASSESSMENT_DENIED':'revoked_authorization','SUBWAY_QUERY_DENIED':'revoked_authorization',
   'SUBWAY_QUERY_STALE':'stale_metadata','SUBWAY_KNOWLEDGE_STALE':'stale_metadata',
-@@ -78,6 +79,7 @@
- 
- def classify(code, *, task=None, source=None, external_write=False):
-     category=CODES.get(code,'tool_execution_failure')
-+    if code=='TOOL_TIMEOUT' and source=='supplier_web_search' and not external_write:category='search_unavailable'
-     if external_write and (category in ('connector_timeout','interrupted_read','storage_contention') or code=='UNKNOWN_INVOCATION_RESULT'):
-         category='uncertain_external_write'
-     strategy,retry,human=CATEGORIES[category]
-@@ -249,7 +251,7 @@
+@@ -250,7 +251,7 @@
                  affected=affected_tasks(tasks,{t['task_id'] for t in tasks if t['task_id'] not in run.get('task_checkpoints',{})})
              if nid in writes or any(run['node_states'].get(w) in ('executing','completed') for w in (writes & affected if connected else writes)):
                  raise RuntimeFailure('RECOVERY_RECONCILIATION_REQUIRED','Reconcile external effects before preparing an explicit new action.')
@@ -9466,7 +9444,7 @@
              # An expired master read lease has an uncertain model/read result, but
              # no external action; never extrapolate this to write-capable children.
              read_only=bool(tasks) and all(t['side_effect'] not in ('write','draft') for t in tasks)
-@@ -284,7 +286,7 @@
+@@ -285,7 +286,7 @@
                      run.get('frozen_inputs', {}).pop(key, None)
              for edge in workflow['edges']:
                  if edge['source'] in downstream:run['edge_states'].pop(edge['edge_id'],None)
@@ -9475,66 +9453,6 @@
                      and not node_external_write(workflow,node) and run.get('adaptive',{}).get('kind')=='workflow-investigation'):
                  # Same reviewed run and failed read only; do not replay completed
                  # queries or bypass the evaluator/evidence checks after this read.
-@@ -313,6 +315,9 @@
-         needed=set(attempt['affected_tasks'])
-         attempt['verified_success']=bool(status=='completed' and needed<=set(checkpoints) and
-                                         all(checkpoints[t]['result'].get('state')=='completed' for t in needed))
-+    for attempt in run.get('recovery_history',[]):
-+        if attempt.get('automatic'):
-+            attempt['verified_success']=bool(all(run.get('node_states',{}).get(t)=='completed' for t in attempt['affected_tasks']))
-     return dict(requested_outcome=workflow.get('description',''),achieved_outcome='partial' if status=='completed' and failed_nodes else status,
-                 execution_status=status, failed_step_count=len(failed_nodes),
-                 evidence_validity=evidence_valid,business_rule_validity=('evaluated_with_gaps' if evidence_valid is False else 'evaluated') if rules else 'not_evaluated',
-@@ -323,3 +328,49 @@
-                 duration_seconds=max(0,now-run['created_at']),model_usage=deepcopy(run.get('usage',{}).get('workflow',{})),
-                 estimated_cost_usd=run.get('usage',{}).get('workflow',{}).get('estimated_cost_usd',0),
-                 human_corrections=deepcopy(run.get('human_corrections',[])))
-+
-+
-+def retry_public_search(runner, db, run, workflow, node, agent, adapter):
-+    """Requeue only an authorized transient search; never replay completed work."""
-+    rt=runner.runtime
-+    if (node.get('tool_id')!='supplier_web_search' or not agent
-+            or getattr(adapter,'external_write',True) or node_external_write(workflow,node)):
-+        return False
-+    ceiling=min(workflow['error_policy'].get('max_retries',0),agent['limits'].get('max_retries',0))
-+    attempts=run.setdefault('retry_attempts',{}).get(node['node_id'],0)
-+    if attempts>=ceiling:
-+        rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason='retry_limit'))
-+        return False
-+    # Avoid even scheduling an attempt that cannot reserve another tool call.
-+    for key,limits in [('workflow',workflow['execution_policy']['limits']), (agent['agent_id'],agent['limits'])]:
-+        usage=run.get('usage',{}).get(key,{})
-+        if usage.get('tool_calls',0)>=limits.get('max_tool_calls',0) or usage.get('retries',0)>=limits.get('max_retries',0):
-+            rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason='approved_budget'))
-+            return False
-+    # Uses the existing deadline, governance and reviewed usage accounting.
-+    try:
-+        runner.reserve(db,run,workflow,agent,{'retries':1})
-+    except RuntimeFailure as error:
-+        rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason=error.code))
-+        raise
-+    from .timing import end_step
-+    end_step(run,node['node_id'],rt.clock())
-+    run['retry_attempts'][node['node_id']]=attempts+1
-+    failure=classify('SEARCH_UNAVAILABLE',task=node['node_id'],source='supplier_web_search')
-+    run.setdefault('classified_failures',[]).append(failure)
-+    run.setdefault('recovery_history',[]).append(dict(attempt=len(run.get('recovery_history',[]))+1,
-+        timestamp=rt.clock(),category=failure['category'],strategy='retry_read',automatic=True,
-+        affected_tasks=[node['node_id']],changed_dependencies=[],source_revalidations=[],
-+        invalidated_results={},verified_success=False))
-+    run['node_states'].pop(node['node_id'],None)
-+    run.get('outputs',{}).pop(node['node_id'],None)
-+    if node['node_id'] in run.get('action_instances',{}):
-+        run['action_instances'][node['node_id']].update(state='pending',retry_decision='bounded_read_retry',recovery_attempt=attempts+1)
-+    from .retry_policy import delay
-+    rt.event(db,run,'node.failed',dict(node_id=node['node_id'],invocation_id=run['node_invocations'][node['node_id']],attempt=attempts+1,error_code='SEARCH_UNAVAILABLE',status='failed'))
-+    run['available_at']=rt.clock()+delay(attempts+1)
-+    run['lease_until']=0
-+    rt.event(db,run,'run.recovery_requested',dict(attempt=len(run['recovery_history']),
-+        affected_tasks=[node['node_id']],error_code='SEARCH_UNAVAILABLE',automatic=True))
-+    rt.save(db,run)
-+    return True
 --- a/runtime/report_evidence.py
 +++ /dev/null
 @@ -1,79 +0,0 @@
@@ -9617,49 +9535,6 @@
 -        if path:parent[path[-1]] = rows
 -        else:data = rows
 -    return data
---- a/runtime/service.py
-+++ b/runtime/service.py
-@@ -424,6 +424,14 @@
-         retry_marker = retry_reserver.set(reserve_correction)
-         policy_marker = policy_resolver.set(lambda: self.governance.effective(run))
-         marker = model_limits_required.set('max_tokens' in self.governance.effective(run)['limits'])
-+        from .search_diagnostics import current_search, SearchDiagnostic
-+        search_diagnostic = SearchDiagnostic() if kind=='tool' and tool_node is not None and tool_node.get('tool_id')=='supplier_web_search' else None
-+        diagnostic_marker = current_search.set(search_diagnostic)
-+        if search_diagnostic is not None:
-+            previous_cancel = cancel
-+            def cancel():
-+                search_diagnostic.stop()
-+                if previous_cancel is not None:previous_cancel()
-         try:
-             import logging
-             from shared.operational_logging import operation
-@@ -495,6 +503,17 @@
-                     lambda: guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper()+'_TIMEOUT', cancel=cancel),
-                     authorize=check,input_schema=expected_input,output_schema=expected_output,persist=persist)
-         except RuntimeFailure as error:
-+            if (error.code=='TOOL_TIMEOUT' and kind=='tool' and tool_node is not None
-+                    and tool_node.get('tool_id')=='supplier_web_search'
-+                    and not getattr(adapter,'external_write',True)
-+                    and timeout>=getattr(adapter,'timeout',float('inf'))):
-+                # Only the read connector's own cap expired. Recheck authority and
-+                # deadlines; stricter governance/cancellation must never be relabeled.
-+                check()
-+                failure=RuntimeFailure('SEARCH_UNAVAILABLE', 'Public search unavailable. Retry the search through existing recovery; completed work is preserved.',503)
-+                search_diagnostic.update(timeout_boundary='connector',final_reason='connector_deadline' if search_diagnostic.snapshot()['attempts'] else 'connector_deadline_before_backend')
-+                failure.provider_diagnostic=search_diagnostic.snapshot()
-+                raise failure from None
-             if error.code == 'TOOL_TIMEOUT' and action_key is not None:
-                 with self.store.transaction(write=False) as db:
-                     receipt = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
-@@ -531,6 +550,7 @@
-                     self.save(db, stored)
-             raise
-         finally:
-+            current_search.reset(diagnostic_marker)
-             retry_reserver.reset(retry_marker)
-             policy_resolver.reset(policy_marker)
-             model_limits_required.reset(marker)
 --- a/scripts/build_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,107 +0,0 @@

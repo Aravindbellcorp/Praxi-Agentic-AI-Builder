@@ -9727,8 +9727,8 @@
 -                        run['action_instances'][node['node_id']].update(verification_state='pending',observed_spreadsheet_id=observed_sheet)
                      if original_code:
                          run['action_instances'][node['node_id']]['verification_error_code']=original_code
-                     from .retry_policy import eligible, delay
-@@ -714,8 +668,6 @@
+                     if code=='SEARCH_UNAVAILABLE' and kind=='tool':
+@@ -718,8 +672,6 @@
                              try:
                                  backoff=delay(attempts+1,retry_after=retry_after)
                                  self.reserve(db, run, workflow, agent, {'retries': 1})
@@ -9737,7 +9737,7 @@
                                  runtime.event(db, run, 'node.failed', dict(node_id=node['node_id'],
                                      invocation_id=run['node_invocations'][node['node_id']], attempt=attempts + 1,
                                      error_code=code, status='failed'))
-@@ -738,7 +690,7 @@
+@@ -742,7 +694,7 @@
                              self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)
                              continue
                      if code:
@@ -9746,7 +9746,7 @@
                          return runtime.public(run)
                      try:
                          workflow, _ = runtime.execution_revision(db, run, auth)
-@@ -786,10 +738,7 @@
+@@ -790,10 +742,7 @@
              if payload.get('workflow_id') != run['workflow_id'] or payload.get('workflow_version') != run['workflow_version']:
                  raise RuntimeFailure('APPROVAL_REFERENCE_MISMATCH', 'Approval must reference the exact workflow revision.')
              workflow = runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version'])
@@ -9758,7 +9758,7 @@
                  raise RuntimeFailure('REVISION_CHANGED', 'The reviewed approval revision is no longer current.')
              evidence = db.execute("SELECT document FROM runtime_events WHERE workspace=? AND run_id=? AND json_extract(document,'$.event_type')='approval.pending' AND json_extract(document,'$.details.approval_id')=? ORDER BY sequence LIMIT 1", (run['workspace_id'], run['run_id'], payload.get('approval_id'))).fetchone()
              node_id = json.loads(evidence[0]).get('details', {}).get('node_id') if evidence else None
-@@ -806,13 +755,8 @@
+@@ -810,13 +759,8 @@
              decision = payload.get('decision')
              if decision not in {'approved', 'rejected'}:
                  raise RuntimeFailure('INVALID_APPROVAL_DECISION', 'Choose approved or rejected.', 400)
@@ -9772,7 +9772,7 @@
                  if old.get('decision') != decision:
                      raise RuntimeFailure('APPROVAL_ALREADY_DECIDED', 'This gate already has a different decision. Refresh to see its current status.')
                  return runtime.public(run)
-@@ -823,15 +767,8 @@
+@@ -827,15 +771,8 @@
                  return runtime.public(run)
              if policy_review and self.action_digest(policy_node, run, workflow) != approval.get('action_digest'):
                  raise RuntimeFailure('APPROVAL_ACTION_MISMATCH', 'The proposed action changed after review was requested.', 403)
@@ -9890,7 +9890,7 @@
 -    db.execute("UPDATE data_query_jobs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancel_requested' END WHERE state IN ('queued','validating','running','finalizing') AND job_id IN (SELECT job_id FROM data_query_governance WHERE workspace=? AND owner=? AND run_id=?)", (run['workspace_id'],run['subject_id'],run['run_id']))
 --- a/runtime/recovery.py
 +++ b/runtime/recovery.py
-@@ -8,14 +8,12 @@
+@@ -8,7 +8,6 @@
  CATEGORIES = {
   'storage_contention': ('retry_read', True, False),
   'internal_execution_failure': ('inspect_service', False, True),
@@ -9898,18 +9898,9 @@
   'invalid_model_output': ('correct_structured_output', True, False),
   'missing_evidence': ('request_input', False, True),
   'invalid_source_values': ('refresh_evidence', False, True),
-  'stale_metadata': ('refresh_evidence', False, True),
-  'incorrect_source_mapping': ('review_mapping', False, True),
-  'connector_timeout': ('retry_read', True, False),
-- 'search_unavailable': ('retry_read', True, False),
-  'connector_authentication': ('renew_authorization', False, True),
-  'revoked_authorization': ('renew_authorization', False, True),
-  'conflicting_business_evidence': ('review_conflict', False, True),
-@@ -26,17 +24,8 @@
-  'interrupted_read': ('retry_read', True, False),
- }
+@@ -28,15 +27,7 @@
  CODES = {
-- 'SEARCH_UNAVAILABLE':'search_unavailable','SEARCH_BUSY':'search_unavailable','SEARCH_BACKEND_TIMEOUT':'search_unavailable',
+  'SEARCH_UNAVAILABLE':'search_unavailable','SEARCH_BUSY':'search_unavailable','SEARCH_BACKEND_TIMEOUT':'search_unavailable',
   'DATABASE_BUSY':'storage_contention','INVOCATION_FAILED':'internal_execution_failure','INVALID_USAGE':'internal_execution_failure',
 - 'MODEL_INVOCATION_FAILED':'model_service_failure','MODEL_PROVIDER_TIMEOUT':'model_service_failure',
 - 'MODEL_PROVIDER_CONNECTION':'model_service_failure','MODEL_PROVIDER_AUTH':'model_service_failure',
@@ -9923,7 +9914,7 @@
   'DATA_QUERY_STALE':'stale_metadata','DATA_QUERY_RESULT_EXPIRED':'stale_metadata',
   'DATA_QUERY_INVALID':'invalid_model_output','DATA_QUERY_INCOMPLETE':'missing_evidence',
   'DATA_QUERY_SCOPE_REQUIRED':'revoked_authorization','ACTION_INPUT_REQUIRED':'missing_evidence',
-@@ -47,7 +36,7 @@
+@@ -47,7 +38,7 @@
   'BUSINESS_RETRIEVAL_NOT_READY':'missing_evidence','EVIDENCE_MISSING':'missing_evidence','INVALID_INPUT':'missing_evidence',
   'EVIDENCE_VALUE_INVALID':'invalid_source_values','BUSINESS_VALUE_INVALID':'invalid_source_values',
   'BUSINESS_SOURCE_STALE':'stale_metadata','SOURCE_METADATA_STALE':'stale_metadata','BUSINESS_PREPARATION_STALE':'stale_metadata','ONTOLOGY_SELECTION_STALE':'stale_metadata',
@@ -9932,7 +9923,7 @@
   'CONNECTOR_AUTH_FAILED':'connector_authentication','OPERATION_NOT_AUTHORIZED':'revoked_authorization',
   'ASSIGNMENT_MISMATCH':'revoked_authorization','TOOL_ISOLATION_DENIED':'revoked_authorization',
   'EVIDENCE_CONFLICT':'conflicting_business_evidence','CAPABILITY_UNSUPPORTED':'unsupported_capability',
-@@ -225,8 +214,7 @@
+@@ -226,8 +217,7 @@
              if run.get('lease_until',0)>rt.clock():raise RuntimeFailure('RECOVERY_LEASE','Wait for the previous execution lease to expire.')
              workflow,_=rt.revision(db,run['workflow_id'],run['workflow_version'],auth,run.get('release_bound',False))
              if digest(workflow)!=run['workflow_digest']:raise RuntimeFailure('REVISION_CHANGED','Recovery cannot change the approved revision.')
@@ -9942,7 +9933,7 @@
                  raise RuntimeFailure('RUN_TIMEOUT','Recovery cannot reset the workflow deadline.')
              tasks=list((workflow.get('metadata',{}).get('connected_tasks') or workflow.get('metadata',{}).get('composition_tasks',{})).values())
              if not tasks:raise RuntimeFailure('RECOVERY_UNSUPPORTED','Targeted resumption requires a prepared task composition.')
-@@ -284,16 +272,7 @@
+@@ -285,16 +275,7 @@
                      run.get('frozen_inputs', {}).pop(key, None)
              for edge in workflow['edges']:
                  if edge['source'] in downstream:run['edge_states'].pop(edge['edge_id'],None)
@@ -10144,10 +10135,10 @@
                         inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
                         created_at=self.clock(), correlation_id=current_log_context().get('correlation_id') or 'corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                         request_id=request['request_id'], release_bound=allow_superseded)
-@@ -495,26 +472,6 @@
-                     lambda: guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper()+'_TIMEOUT', cancel=cancel),
-                     authorize=check,input_schema=expected_input,output_schema=expected_output,persist=persist)
-         except RuntimeFailure as error:
+@@ -514,26 +491,6 @@
+                 search_diagnostic.update(timeout_boundary='connector',final_reason='connector_deadline' if search_diagnostic.snapshot()['attempts'] else 'connector_deadline_before_backend')
+                 failure.provider_diagnostic=search_diagnostic.snapshot()
+                 raise failure from None
 -            if error.code == 'TOOL_TIMEOUT' and action_key is not None:
 -                with self.store.transaction(write=False) as db:
 -                    receipt = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
@@ -10171,7 +10162,7 @@
              if error.code == 'OPERATION_NOT_AUTHORIZED':
                  self._record_revoked_invocation(run_id, auth, worker, claim_token)
              # Preserve unknown external outcomes even after cancellation fenced the worker.
-@@ -534,13 +491,6 @@
+@@ -554,13 +511,6 @@
              retry_reserver.reset(retry_marker)
              policy_resolver.reset(policy_marker)
              model_limits_required.reset(marker)
@@ -10185,7 +10176,7 @@
  
      def owns_execution(self, run, worker):
          """An owner token is executable authority only while its lease is live."""
-@@ -551,10 +501,9 @@
+@@ -571,10 +521,9 @@
          now = self.clock()
          policy = self.governance.effective(run)
          limit = min(workflow['execution_policy']['limits']['timeout_seconds'], policy['limits'].get('timeout_seconds', float('inf')))
@@ -10198,7 +10189,7 @@
              raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
  
      def load(self, db, run_id, auth, permission='runs.view'):
-@@ -591,16 +540,11 @@
+@@ -611,16 +560,11 @@
      def transition(self, db, run, target):
          if target not in TRANSITIONS[run['status']]:
              raise RuntimeFailure('INVALID_RUN_TRANSITION', 'The requested run transition is not legal.')
@@ -10304,65 +10295,6 @@
 -        rt.event(db,run,'action.reconciled',dict(node_id=nid,spreadsheet_id=identifier,resumed=resumed,provider_writes=0))
 -        rt.save(db,run)
 -        return dict(run=rt.public(run),resumed=resumed,reason=reason)
---- a/runtime/timing.py
-+++ /dev/null
-@@ -1,56 +0,0 @@
--"""Active execution budgets; approval and recovery waiting have separate lifetimes."""
--def elapsed(run, now):
--    excluded=run.get('inactive_seconds',0) if run.get('timing_mode')=='active-v1' else 0
--    if run.get('timing_mode')=='active-v1' and run.get('inactive_since') is not None:
--        excluded+=max(0,now-run['inactive_since'])
--    if run.get('agent_timing_version')==1 and run.get('query_inactive_since') is not None:
--        excluded+=max(0,now-run['query_inactive_since'])
--    return max(0,now-run['created_at']-excluded)
--
--def agent_elapsed(run, agent_id, now):
--    if run.get('agent_timing_version')==1:
--        meter=run.get('agent_meters',{}).get(agent_id,{})
--        return meter.get('seconds',0)+max(0,elapsed(run,now)-meter['started']) if 'started' in meter else meter.get('seconds',0)
--    if run.get('timing_mode')=='active-v1' and agent_id in run.get('agent_active_started',{}):
--        return max(0,elapsed(run,now)-run['agent_active_started'][agent_id])
--    return max(0,now-run.get('agent_started_at',{}).get(agent_id,now))
--
--def transition(run, target, now):
--    if run.get('timing_mode')!='active-v1':return
--    inactive=target in {'paused_for_approval','blocked','failed','cancelled','rejected','completed'}
--    if inactive:
--        resume_query_clock(run,now)
--        run.setdefault('inactive_since',now)
--    elif run.get('inactive_since') is not None:
--        run['inactive_seconds']=run.get('inactive_seconds',0)+max(0,now-run.pop('inactive_since'))
--
--
--def begin_agent(run, agent_id, now):
--    if run.get('agent_timing_version')==1:
--        run.setdefault('agent_meters',{}).setdefault(agent_id,dict(seconds=0)).setdefault('started',elapsed(run,now))
--
--def end_agent(run, agent_id, now):
--    if run.get('agent_timing_version')==1:
--        meter=run.get('agent_meters',{}).get(agent_id,{})
--        seconds=agent_elapsed(run,agent_id,now)
--        meter.pop('started',None);meter['seconds']=seconds
--
--def resume_query_clock(run, now):
--    if run.get('agent_timing_version')==1 and run.get('query_inactive_since') is not None:
--        run['inactive_seconds']=run.get('inactive_seconds',0)+max(0,now-run.pop('query_inactive_since'))
--
--
--def begin_step(run,node_id,now):
--    if run.get('agent_timing_version')==1:
--        run.setdefault('step_meters',{}).setdefault(node_id,dict(seconds=0)).setdefault('started',elapsed(run,now))
--
--def step_elapsed(run,node_id,now):
--    if run.get('agent_timing_version')==1:
--        meter=run.get('step_meters',{}).get(node_id,{})
--        return meter.get('seconds',0)+max(0,elapsed(run,now)-meter['started']) if 'started' in meter else meter.get('seconds',0)
--    return max(0,now-run.get('node_started_at',{}).get(node_id,now))
--
--def end_step(run,node_id,now):
--    if run.get('agent_timing_version')==1:
--        meter=run.get('step_meters',{}).get(node_id,{})
--        seconds=step_elapsed(run,node_id,now);meter.pop('started',None);meter['seconds']=seconds
 --- a/scripts/build_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,107 +0,0 @@

@@ -78,6 +78,7 @@ def node_external_write(workflow, node):
 
 def classify(code, *, task=None, source=None, external_write=False):
     category=CODES.get(code,'tool_execution_failure')
+    if code=='TOOL_TIMEOUT' and source=='supplier_web_search' and not external_write:category='search_unavailable'
     if external_write and (category in ('connector_timeout','interrupted_read','storage_contention') or code=='UNKNOWN_INVOCATION_RESULT'):
         category='uncertain_external_write'
     strategy,retry,human=CATEGORIES[category]
@@ -313,6 +314,9 @@ def evaluate_run(run, workflow, now):
         needed=set(attempt['affected_tasks'])
         attempt['verified_success']=bool(status=='completed' and needed<=set(checkpoints) and
                                         all(checkpoints[t]['result'].get('state')=='completed' for t in needed))
+    for attempt in run.get('recovery_history',[]):
+        if attempt.get('automatic'):
+            attempt['verified_success']=bool(all(run.get('node_states',{}).get(t)=='completed' for t in attempt['affected_tasks']))
     return dict(requested_outcome=workflow.get('description',''),achieved_outcome='partial' if status=='completed' and failed_nodes else status,
                 execution_status=status, failed_step_count=len(failed_nodes),
                 evidence_validity=evidence_valid,business_rule_validity=('evaluated_with_gaps' if evidence_valid is False else 'evaluated') if rules else 'not_evaluated',
@@ -323,3 +327,49 @@ def evaluate_run(run, workflow, now):
                 duration_seconds=max(0,now-run['created_at']),model_usage=deepcopy(run.get('usage',{}).get('workflow',{})),
                 estimated_cost_usd=run.get('usage',{}).get('workflow',{}).get('estimated_cost_usd',0),
                 human_corrections=deepcopy(run.get('human_corrections',[])))
+
+
+def retry_public_search(runner, db, run, workflow, node, agent, adapter):
+    """Requeue only an authorized transient search; never replay completed work."""
+    rt=runner.runtime
+    if (node.get('tool_id')!='supplier_web_search' or not agent
+            or getattr(adapter,'external_write',True) or node_external_write(workflow,node)):
+        return False
+    ceiling=min(workflow['error_policy'].get('max_retries',0),agent['limits'].get('max_retries',0))
+    attempts=run.setdefault('retry_attempts',{}).get(node['node_id'],0)
+    if attempts>=ceiling:
+        rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason='retry_limit'))
+        return False
+    # Avoid even scheduling an attempt that cannot reserve another tool call.
+    for key,limits in [('workflow',workflow['execution_policy']['limits']), (agent['agent_id'],agent['limits'])]:
+        usage=run.get('usage',{}).get(key,{})
+        if usage.get('tool_calls',0)>=limits.get('max_tool_calls',0) or usage.get('retries',0)>=limits.get('max_retries',0):
+            rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason='approved_budget'))
+            return False
+    # Uses the existing deadline, governance and reviewed usage accounting.
+    try:
+        runner.reserve(db,run,workflow,agent,{'retries':1})
+    except RuntimeFailure as error:
+        rt.event(db,run,'search.recovery_exhausted',dict(node_id=node['node_id'],attempts=attempts,reason=error.code))
+        raise
+    from .timing import end_step
+    end_step(run,node['node_id'],rt.clock())
+    run['retry_attempts'][node['node_id']]=attempts+1
+    failure=classify('SEARCH_UNAVAILABLE',task=node['node_id'],source='supplier_web_search')
+    run.setdefault('classified_failures',[]).append(failure)
+    run.setdefault('recovery_history',[]).append(dict(attempt=len(run.get('recovery_history',[]))+1,
+        timestamp=rt.clock(),category=failure['category'],strategy='retry_read',automatic=True,
+        affected_tasks=[node['node_id']],changed_dependencies=[],source_revalidations=[],
+        invalidated_results={},verified_success=False))
+    run['node_states'].pop(node['node_id'],None)
+    run.get('outputs',{}).pop(node['node_id'],None)
+    if node['node_id'] in run.get('action_instances',{}):
+        run['action_instances'][node['node_id']].update(state='pending',retry_decision='bounded_read_retry',recovery_attempt=attempts+1)
+    from .retry_policy import delay
+    rt.event(db,run,'node.failed',dict(node_id=node['node_id'],invocation_id=run['node_invocations'][node['node_id']],attempt=attempts+1,error_code='SEARCH_UNAVAILABLE',status='failed'))
+    run['available_at']=rt.clock()+delay(attempts+1)
+    run['lease_until']=0
+    rt.event(db,run,'run.recovery_requested',dict(attempt=len(run['recovery_history']),
+        affected_tasks=[node['node_id']],error_code='SEARCH_UNAVAILABLE',automatic=True))
+    rt.save(db,run)
+    return True

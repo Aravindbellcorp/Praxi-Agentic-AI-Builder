@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 from threading import Event
-import time,json
+import time,json,importlib.util
 import pytest
 from runtime.execution_control import guarded_call,invocation_deadline
 from runtime.service import RuntimeFailure,RuntimeService
@@ -85,15 +85,17 @@ def test_legacy_timeout_is_retryable_only_for_read_search():
     assert classify('TOOL_TIMEOUT',source='another_tool')['category']==CODES.get('TOOL_TIMEOUT','tool_execution_failure')
 
 
+@pytest.mark.skipif(importlib.util.find_spec('tests.test_source_free_research') is None,reason='Tenant source-free planner fixture is not included in this preserved source variant.')
 @pytest.mark.parametrize('explicit',[False,True])
 def test_new_search_draft_discloses_retry_allowance_and_respects_explicit_zero(automation,monkeypatch,explicit):
     from tests import test_source_free_research as existing
     monkeypatch.setattr(existing,'SimpleNamespace',lambda **kw:SimpleNamespace(**kw,review_requirements=lambda *_:dict(covered_requirements=[],issues=[])))
     if explicit:
         from workflow_api import action_plans
+        from workflow_api.action_bindings import SCHEMA
         original=action_plans.prepare
         def prepare(composition,auth,body,**kwargs):
-            return original(composition,auth,{**body,'constraints':dict(max_actions=16,max_seconds=86400,max_llm_calls=32,max_tool_calls=16,max_retries=0)},**kwargs)
+            return original(composition,auth,{**body,'constraints':dict(max_actions=16,max_seconds=SCHEMA['properties']['constraints']['properties']['max_seconds']['maximum'],max_llm_calls=32,max_tool_calls=16,max_retries=0)},**kwargs)
         monkeypatch.setattr(action_plans,'prepare',prepare)
     existing.test_source_free_search_calendar_planning(automation,'complete')
     with automation.general.store.transaction(write=False) as db:

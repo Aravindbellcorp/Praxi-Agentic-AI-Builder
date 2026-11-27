@@ -424,6 +424,14 @@ class RuntimeService:
         retry_marker = retry_reserver.set(reserve_correction)
         policy_marker = policy_resolver.set(lambda: self.governance.effective(run))
         marker = model_limits_required.set('max_tokens' in self.governance.effective(run)['limits'])
+        from .search_diagnostics import current_search, SearchDiagnostic
+        search_diagnostic = SearchDiagnostic() if kind=='tool' and tool_node is not None and tool_node.get('tool_id')=='supplier_web_search' else None
+        diagnostic_marker = current_search.set(search_diagnostic)
+        if search_diagnostic is not None:
+            previous_cancel = cancel
+            def cancel():
+                search_diagnostic.stop()
+                if previous_cancel is not None:previous_cancel()
         try:
             import logging
             from shared.operational_logging import operation
@@ -495,6 +503,17 @@ class RuntimeService:
                     lambda: guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper()+'_TIMEOUT', cancel=cancel),
                     authorize=check,input_schema=expected_input,output_schema=expected_output,persist=persist)
         except RuntimeFailure as error:
+            if (error.code=='TOOL_TIMEOUT' and kind=='tool' and tool_node is not None
+                    and tool_node.get('tool_id')=='supplier_web_search'
+                    and not getattr(adapter,'external_write',True)
+                    and timeout>=getattr(adapter,'timeout',float('inf'))):
+                # Only the read connector's own cap expired. Recheck authority and
+                # deadlines; stricter governance/cancellation must never be relabeled.
+                check()
+                failure=RuntimeFailure('SEARCH_UNAVAILABLE', 'Public search unavailable. Retry the search through existing recovery; completed work is preserved.',503)
+                search_diagnostic.update(timeout_boundary='connector',final_reason='connector_deadline' if search_diagnostic.snapshot()['attempts'] else 'connector_deadline_before_backend')
+                failure.provider_diagnostic=search_diagnostic.snapshot()
+                raise failure from None
             if error.code == 'TOOL_TIMEOUT' and action_key is not None:
                 with self.store.transaction(write=False) as db:
                     receipt = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
@@ -531,6 +550,7 @@ class RuntimeService:
                     self.save(db, stored)
             raise
         finally:
+            current_search.reset(diagnostic_marker)
             retry_reserver.reset(retry_marker)
             policy_resolver.reset(policy_marker)
             model_limits_required.reset(marker)

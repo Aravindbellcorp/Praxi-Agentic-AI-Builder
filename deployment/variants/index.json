@@ -555,7 +555,6 @@
         "runtime/report_evidence.py",
         "runtime/service.py",
         "runtime/sheet_recovery.py",
-        "runtime/timing.py",
         "scripts/build_subway_procurement_knowledge.py",
         "scripts/diagnose_subway_nps_date.py",
         "scripts/reconcile_subway_bson_coverage.py",
@@ -798,7 +797,7 @@
         "runtime/executors.py": "3321c3a65e816ac85bfeac59cdfec92c61a12d856b606c281d1f18c36c6fe6bb",
         "runtime/expressions.py": "48d854d0c7e70d51458555160dc1f522fef11ee2595ef3b058cc2e0a9dc27e03",
         "runtime/governance.py": "6fb0d668460410eab6d6cf501c120e4d83ee1027986d315b1bafd3b4b8562b91",
-        "runtime/graph.py": "6885e151617b527f6f93fe21e9f8e9d89c420639228f0712764a699243090430",
+        "runtime/graph.py": "5f7bbc4538fdd99a0c867125ebf19240ba3218fc484e1993d272486df2ad4155",
         "runtime/handoffs.py": "2d6d19786f98e8c943e7de39c07af434025e5dfdcbeb2ce8618aa8ab50048996",
         "runtime/history.py": "e23629fc39a3b2ac00d9912ee4969b986b39d40306948a965268131ff5a7ddec",
         "runtime/memory.py": "3e544de691cfe1c6d161f0f9af027f8aa29a6687ec74e203fde52b18cf15e6d0",
@@ -808,16 +807,17 @@
         "runtime/observability.py": "e97dfbcc750ec24bcb1015004c4b943dcdbdc0ec67d2997f6c7ecd097abf0a12",
         "runtime/operation_control.py": "0768e3fbe8fdd39f2ff8c5cf947d7a93d4e3f86131b8ae46ac38e069f5a428e3",
         "runtime/preference_guards.py": "5f6bf19a5d3f479eadebe3fbcde25fdfb1d5575285769651dd897ec1b242ffea",
-        "runtime/recovery.py": "88fd111fd09e3a24cbbbea0dc593781ceaeb5b21fed14fb1344d91ed82ac45fb",
+        "runtime/recovery.py": "7463f85f53ede07a4d06f736bd91bff699325d10c7a2795c269daa4a2e08a6fd",
         "runtime/report_tables.py": "e0c6404bcee8b39a0d7f4430fd237b921b22dbb8d8439fb735a3620adce3e70a",
         "runtime/retry_policy.py": "b36829c2baba18e729f208c699fe405a96062fc8b972ab94d4c041b166cb60ab",
         "runtime/search_diagnostics.py": "0f6cf00455bfdb14ce78b9de3a47cbb747d20ec31a67fe19336479217fb9187a",
         "runtime/search_worker.py": "52ddfffa0d3e372d190f2b2e3f71e0b31fc0db49c7a5f93f495870018b3f3bac",
-        "runtime/service.py": "abc371dda3e115e0b05c40b24571de013a5f22b5af71eb1beb32d9dfb40a7908",
+        "runtime/service.py": "a5fc7ed569785fc14c0f260b9ecbce110eaa6f2981d91f64508f412224316100",
         "runtime/sheet_records.py": "ecd8aa3eaf438cd3eba0992acf8e29a7b6562b6411dd8bccf2b0e60e797f7d33",
         "runtime/subway_percentages.py": "5ab83f6752d23b4ba6565254077e12f9c0e0e8f3e31a77d30cddec2611ebcbcb",
         "runtime/subway_query_model.py": "943b9e5a92425768f8650a270e8daa39ef666d2bcf1a93a380a2d9e216b55aca",
         "runtime/supplier_search.py": "04207ae0b0c521ec69307d2ca36125d766a103b9ae48af7be6952b1d73c28123",
+        "runtime/timing.py": "7a47be94e9d6c07b525ff19a15a35fceef5a8b7286005f54d51b72e68087e515",
         "runtime/trace.py": "cac7b7cf1723197f948c9e71a54b566e604bd3a114eebd1ad5e56859a7f0a8cf",
         "runtime/worker.py": "18bcd1f538036bf55156169ecdb7f307f9497c8ff595409e0de760a2db0835a7",
         "scripts/activate_release.py": "7146268910d41a75e395b6dea0ca8f05e2d80ae9dd66c02db5b034bfdcb8d2e6",
@@ -1144,7 +1144,7 @@
         "tests/test_production_reliability.py": "8eea05e1dd74fa0ee7ddb91da432da869adb1abef0432d09d5d37db1b10535e5",
         "tests/test_public_research.py": "64a6b25c5d289fa74f8a697c584f0d8386e97fca22aab38a9f47c094bad79640",
         "tests/test_public_search_dependencies.py": "8b4f1694f5914e4f5ec8c6372c66673b27d4c92701bf1d78c3b1b5346cd08592",
-        "tests/test_public_search_execution.py": "2464b8871935bf9e14f34ee523244eedaca5c7565c891bb81a8e1c2921d008f3",
+        "tests/test_public_search_execution.py": "d10acdabae4d234b5db86b3ef72baf17817fb7d35faf2a3d5ff711512a26496d",
         "tests/test_query_caveat_guidance.py": "9362ac967945be753562bd31142673c2e8d2d894fdaf16096924568401d57ba4",
         "tests/test_query_envelope_bindings.py": "b60250793bda1561541115c9fb41c10468fc764fcdf7111d2a5f71880f0f777d",
         "tests/test_query_execution_safety.py": "10952096db4a21200ef00419bc4afb7706267a70fb77126fa1caaf7ab0326390",
@@ -1164,7 +1164,7 @@
         "tests/test_scalar_input_bindings.py": "bcd1eb1207c6c845f687f7818f691b2bf04de6546eb073edd6876d910ec50f89",
         "tests/test_scoped_query_output.py": "a0075f13809661bf56547beaaa1421b845907d2a63ae1a4cf567de106e5d6442",
         "tests/test_search_backends.py": "0e5268c8d7f0981384e871eb4abd56f424710844fadfb089dd7b6e4efd671da5",
-        "tests/test_search_deadline.py": "85391c115666df860f8ebd23b6f557111f67782bd18bfec1462eee476edda45a",
+        "tests/test_search_deadline.py": "67cc680aefe743c29b31d94e7f038759b1402082f77f2f0f286010eabdbe0318",
         "tests/test_search_recovery.py": "6321b2a69f15e17c22ebb4a52a9f368f0d71ceccc4df535fbd46e5c71d4d0aaa",
         "tests/test_search_rss.py": "e49ca39ac8dd6ac2be0cdaa1adb5a0e31741f8b16e381b8fc578bc5188aaac0f",
         "tests/test_semantic_kg.py": "1220c7c7283fa47fe7a35995a8018e8b292ec4f5b3d82e1b2b39e52c515b6996",
@@ -1380,7 +1380,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/shared.patch",
-      "patch_sha256": "06317554a55cc9c3812e49ca02d0f11833b5802a68c6fad9fe57dd46453d8e41"
+      "patch_sha256": "4b8eb60339b671f52b9ba808a622a3b8055be9e33205c5fade20a5bdd1770608"
     },
     "simpsons": {
       "changed_paths": [
@@ -1396,7 +1396,6 @@
         "runtime/model.py",
         "runtime/recovery.py",
         "runtime/report_evidence.py",
-        "runtime/service.py",
         "scripts/build_subway_procurement_knowledge.py",
         "scripts/diagnose_subway_nps_date.py",
         "scripts/reconcile_subway_bson_coverage.py",
@@ -1952,7 +1951,7 @@
         "tests/test_public_adaptive_evidence.py": "002416c17939290c7d5c8472efb2d5115b78a961b837b7fd1d7ccef4c06f6a3e",
         "tests/test_public_research.py": "64a6b25c5d289fa74f8a697c584f0d8386e97fca22aab38a9f47c094bad79640",
         "tests/test_public_search_dependencies.py": "8b4f1694f5914e4f5ec8c6372c66673b27d4c92701bf1d78c3b1b5346cd08592",
-        "tests/test_public_search_execution.py": "2464b8871935bf9e14f34ee523244eedaca5c7565c891bb81a8e1c2921d008f3",
+        "tests/test_public_search_execution.py": "d10acdabae4d234b5db86b3ef72baf17817fb7d35faf2a3d5ff711512a26496d",
         "tests/test_query_caveat_guidance.py": "9362ac967945be753562bd31142673c2e8d2d894fdaf16096924568401d57ba4",
         "tests/test_query_envelope_bindings.py": "b60250793bda1561541115c9fb41c10468fc764fcdf7111d2a5f71880f0f777d",
         "tests/test_query_execution_safety.py": "460363137735dfebd4d8eec9e823e1b451c4e68e15edd0720bee48a11548d166",
@@ -1976,7 +1975,7 @@
         "tests/test_scalar_input_bindings.py": "bcd1eb1207c6c845f687f7818f691b2bf04de6546eb073edd6876d910ec50f89",
         "tests/test_scoped_query_output.py": "a0075f13809661bf56547beaaa1421b845907d2a63ae1a4cf567de106e5d6442",
         "tests/test_search_backends.py": "0e5268c8d7f0981384e871eb4abd56f424710844fadfb089dd7b6e4efd671da5",
-        "tests/test_search_deadline.py": "85391c115666df860f8ebd23b6f557111f67782bd18bfec1462eee476edda45a",
+        "tests/test_search_deadline.py": "67cc680aefe743c29b31d94e7f038759b1402082f77f2f0f286010eabdbe0318",
         "tests/test_search_recovery.py": "6321b2a69f15e17c22ebb4a52a9f368f0d71ceccc4df535fbd46e5c71d4d0aaa",
         "tests/test_search_rss.py": "e49ca39ac8dd6ac2be0cdaa1adb5a0e31741f8b16e381b8fc578bc5188aaac0f",
         "tests/test_semantic_kg.py": "1220c7c7283fa47fe7a35995a8018e8b292ec4f5b3d82e1b2b39e52c515b6996",
@@ -2206,7 +2205,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/simpsons.patch",
-      "patch_sha256": "717660e7220176a97b31bebc1c8064753853a48a637638b27c0c6d6bdd4fa9c2"
+      "patch_sha256": "a22a4b247076ff8784188c5e7097034887e3a82948a872a10ad8c23caf71a70b"
     },
     "subway": {
       "changed_paths": [
@@ -2216,7 +2215,6 @@
         "requirements-postgres.txt",
         "requirements.txt",
         "runtime/calendar_content.py",
-        "runtime/graph.py",
         "runtime/model.py",
         "runtime/recovery.py",
         "runtime/service.py",
@@ -2778,7 +2776,7 @@
         "tests/test_public_adaptive_evidence.py": "2c286859e58ab606f83040097ef9482e892fb600ecdccb87d57532e5ac026bbd",
         "tests/test_public_research.py": "64a6b25c5d289fa74f8a697c584f0d8386e97fca22aab38a9f47c094bad79640",
         "tests/test_public_search_dependencies.py": "8b4f1694f5914e4f5ec8c6372c66673b27d4c92701bf1d78c3b1b5346cd08592",
-        "tests/test_public_search_execution.py": "2464b8871935bf9e14f34ee523244eedaca5c7565c891bb81a8e1c2921d008f3",
+        "tests/test_public_search_execution.py": "d10acdabae4d234b5db86b3ef72baf17817fb7d35faf2a3d5ff711512a26496d",
         "tests/test_query_caveat_guidance.py": "9362ac967945be753562bd31142673c2e8d2d894fdaf16096924568401d57ba4",
         "tests/test_query_envelope_bindings.py": "b60250793bda1561541115c9fb41c10468fc764fcdf7111d2a5f71880f0f777d",
         "tests/test_query_execution_safety.py": "460363137735dfebd4d8eec9e823e1b451c4e68e15edd0720bee48a11548d166",
@@ -2804,7 +2802,7 @@
         "tests/test_schema_validation_cache.py": "2f10d619d5b713c4f14eabcbccc76577eeb58f1345be6a9e80a192e19c4a582f",
         "tests/test_scoped_query_output.py": "a0075f13809661bf56547beaaa1421b845907d2a63ae1a4cf567de106e5d6442",
         "tests/test_search_backends.py": "0e5268c8d7f0981384e871eb4abd56f424710844fadfb089dd7b6e4efd671da5",
-        "tests/test_search_deadline.py": "85391c115666df860f8ebd23b6f557111f67782bd18bfec1462eee476edda45a",
+        "tests/test_search_deadline.py": "67cc680aefe743c29b31d94e7f038759b1402082f77f2f0f286010eabdbe0318",
         "tests/test_search_recovery.py": "6321b2a69f15e17c22ebb4a52a9f368f0d71ceccc4df535fbd46e5c71d4d0aaa",
         "tests/test_search_rss.py": "e49ca39ac8dd6ac2be0cdaa1adb5a0e31741f8b16e381b8fc578bc5188aaac0f",
         "tests/test_semantic_kg.py": "1220c7c7283fa47fe7a35995a8018e8b292ec4f5b3d82e1b2b39e52c515b6996",
@@ -3058,7 +3056,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/subway.patch",
-      "patch_sha256": "6e2cde6058ce87b1ff788a7effe288c1ae73e7aee2b1e7971f0689ad008a132f"
+      "patch_sha256": "85e218c5d22666e76281d6b9b5c792abb72b229628107f3cca8bba3ecca901f0"
     }
   }
 }
