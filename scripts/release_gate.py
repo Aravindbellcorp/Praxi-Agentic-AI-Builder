@@ -40,7 +40,7 @@ def source_digest(root):
             if path.relative_to(root).as_posix() == 'runtime/release.json':
                 continue
             if (path.is_file() and path.suffix in {'.py', '.json', '.ttl', '.yaml', '.yml', '.txt'}
-                    and not {'__pycache__', '.pytest_cache', '.local'} & set(path.parts)):
+                    and not {'__pycache__', '.pytest_cache', '.local'} & set(path.relative_to(root).parts)):
                 entries.append([path.relative_to(root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()])
     for path in sorted(root.glob('requirements*.txt')):
         entries.append([path.name, hashlib.sha256(path.read_bytes()).hexdigest()])

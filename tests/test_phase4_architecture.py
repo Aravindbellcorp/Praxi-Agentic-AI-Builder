@@ -68,3 +68,11 @@ def test_distributable_source_excludes_generated_browser_and_npm_cache(tmp_path)
                      'frontend/.browser-cache/browser.dat','frontend/.next-old/chunk.js']:
         path=tmp_path/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('fixture')
     assert set(managed(tmp_path,'frontend'))=={'frontend/src/app.ts'}
+
+
+def test_gate_digest_hashes_source_inside_private_release_directories(tmp_path):
+    from scripts.release_gate import source_digest
+    root=tmp_path/'.local'/'release';path=root/'runtime'/'example.py'
+    path.parent.mkdir(parents=True);path.write_text('VALUE = 1\n')
+    before=source_digest(root);path.write_text('VALUE = 2\n')
+    assert source_digest(root)!=before
