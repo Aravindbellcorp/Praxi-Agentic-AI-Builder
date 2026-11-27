@@ -1,12 +1,12 @@
 # Praxi stabilization: implementation, deployment and test report
 
-Recorded work date: 27 November 2026. Updated through the Registry assignment fix deployed at 17:35 UTC. Times in deployment evidence and application logs are UTC.
+Recorded work date: 27 November 2026. Updated through the Phase 4 deployment and acceptance recorded below. Times in deployment evidence and application logs are UTC.
 
 ## 1. Status and scope
 
-Phase 1 foundation stabilization, Phase 2 unified execution and Phase 3 fault tolerance/recovery/observability were implemented and deployed. Two subsequent fixes were deployed to Subway: SQLite writer contention and stale Registry assignment recovery. Genuine read-only workflows completed for Simpsons and Subway. The seven failures recorded during Phase 2 were addressed and their checks passed during Phase 3. Full authenticated browser acceptance, load/soak testing and production external-write qualification remain incomplete.
+Phase 1 foundation stabilization, Phase 2 unified execution, Phase 3 fault tolerance/recovery/observability and Phase 4 architectural cleanup/release gates were implemented and deployed. Phase 4 acceptance remains qualified as documented in sections 17–22. Two subsequent fixes were deployed to Subway: SQLite writer contention and stale Registry assignment recovery. Genuine read-only workflows completed for Simpsons and Subway. The seven failures recorded during Phase 2 were addressed and their checks passed during Phase 3. Full authenticated browser acceptance, load/soak testing and production external-write qualification remain incomplete.
 
-Sections 2–9 retain the Phase 1/2 implementation and historical evidence. Sections 11–14 cover Phase 3 and the subsequent fixes; sections 10, 15 and 16 describe remaining work, the latest recorded deployment and practical checks. Test counts refer to overlapping selections and must not be added together.
+Phase 4 implementation, deployment and acceptance evidence is recorded in sections 17–22. Sections 2–9 retain the Phase 1/2 implementation and historical evidence. Sections 11–14 cover Phase 3 and the subsequent fixes; sections 10, 15 and 16 retain the earlier remaining-work and operational notes. Sections 17–22 supersede them for the latest deployment and acceptance results. Test counts refer to overlapping selections and must not be added together.
 
 This document consolidates work and tests already performed in this session. It does not declare the entire roadmap complete or treat proposed frontend tests as executed tests. Creating this report did not redeploy or change application behavior. Service states below describe the recorded deployment verification, rather than a new uptime check.
 
@@ -278,14 +278,14 @@ Other evidence includes `manifest.json`, `deployment-result.json`, `read-only-sm
 The following work is still outstanding:
 
 - Complete authenticated frontend acceptance for both tenants: login, workflow creation/save, Run, per-attempt traces, refresh persistence, reports, approvals, cancellation and tenant isolation.
-- Test the user's existing email-capable Purchase Order Status Report through the browser. The latest repair verified its query authorization and retained email approval, without starting it or sending email.
+- Test the user's existing email-capable Purchase Order Status Report through the browser. Phase 4 subsequently executed its query and report preparation through the normal API and retained a pending email approval; full browser acceptance and email delivery remain unverified.
 - Verify actual production purchasing data. The independently checked Subway aggregation used the active immutable demonstration dataset, which is explicitly modeled data.
 - Define and approve the population/field semantics for the Simpsons operating-hours calculation. The status-count check does not establish those semantics.
 - Complete load/soak testing and provider-specific failure, reconciliation and external-write qualification on dedicated test resources.
 - Verify delivery to an actual remote OpenTelemetry collector. Exporter diagnostics and durable local execution events do not prove remote receipt.
 - Assess unsupported crash/recovery boundaries and explicitly blocked ambiguous writes. The implementation does not guarantee exactly-once behavior for every external provider.
 
-The original seven Phase 2 failures are no longer listed as unresolved: the affected selections passed during Phase 3. Passing those selections does not establish that the entire repository test suite is green. No Phase 4 implementation or full-roadmap completion is claimed.
+The original seven Phase 2 failures are no longer listed as unresolved: the affected selections passed during Phase 3. Passing those selections does not establish that the entire repository test suite is green. The historical Phase 1–3 status is superseded by the Phase 4 evidence in sections 17–22; full acceptance remains qualified.
 
 ## 11. Phase 3: fault tolerance, recovery and observability
 
@@ -472,7 +472,7 @@ For the exact saved workflow, `subway_query` was authorized both before and afte
 
 No run was started and no email was sent during this verification. The saved failed report was deliberately not edited directly; the user's next explicit Run uses the tested full revalidation path. The complete browser Run-to-email scenario remains unverified.
 
-## 15. Latest recorded deployment and rollback references
+## 15. Pre-Phase-4 deployment and rollback references (historical)
 
 These are recorded deployment results, not a new uptime check performed while writing this document.
 
@@ -495,7 +495,7 @@ Recorded systemd overrides, newest first for Subway:
 
 These are rollback references, not executed rollback commands. Inspect actual current service configuration before acting. Reload systemd after changing an override and restart only the intended services. Preserve current databases: restoring an older backup can erase newer legitimate activity and is not a routine code rollback.
 
-## 16. Testing, logs and evidence after the latest fixes
+## 16. Testing, logs and evidence after the Registry fix (historical)
 
 ### Frontend check for the reported workflow
 
@@ -552,3 +552,177 @@ The command above is a suggested focused rerun, not a claim that this exact comb
 | `registry-refresh-fix-20261127T173034Z` | `final-verification.json`, `manifest.json`, `deployment-result.json`, `candidate-tests.log`, `run-tests.log`, `contracts.log`, `deploy.log` and backup. |
 
 These artifacts contain operational/internal metadata. Do not publish private configuration snapshots or entire backup/release directories. This report records completed work and explicit limits; writing it did not redeploy services, run workflows, send email or change application behavior.
+
+
+## 17. Phase 4 delivery status and architecture
+
+**ALL FOUR PHASES IMPLEMENTED AND DEPLOYED WITH OUTSTANDING ACCEPTANCE LIMITATIONS.** Implementation, deployment and acceptance are separate results. This status retains the limits below and does not certify every roadmap/provider/browser combination.
+
+Deployment time: **2026-11-27T19:06:30.754516+00:00**, UTC. Release: `stabilization-phase4-release-20261127T175803Z-288152c5a368`. Source commit: `288152c5a368bdcef572a5ce1c5ab15bbdbe6a07`. Published branch: `stabilization/phase4-20261127` at [the configured repository](https://github.com/Aravindbellcorp/Praxi-Agentic-AI-Builder/tree/stabilization/phase4-20261127). Later documentation commits do not change this deployed source identity.
+
+Six business/model implementations moved from `runtime` into existing `workflow_api` ownership: execution actions, capability composition, model adapters, aggregate math, Subway query modeling and percentages. Small compatibility facades remain at the prior imports. The four core execution modules no longer directly import API modules or HTTP frameworks. A fixed server-defined `RuntimeBindings` allowlist connects application preparation/verification to the runtime. Workflows and model output cannot install callbacks. Registry operation semantics and shared execution policy context have independent owners.
+
+The existing Registry, compiler, CrewAI/model adapters, invocation executors, worker, receipts and persistence still execute work. Specialized source/configuration discovery, trigger polling, case-evidence reads and authoring APIs retain their established scoped paths. Static public graph helpers retain compatibility action imports; planner authoring and legacy helpers retain intentional application dependencies. No wholesale scheduler/framework replacement or elimination of every reverse dependency is claimed. See [stabilization-architecture.md](stabilization-architecture.md) for ownership and limitations.
+
+Frozen inputs/digests, exact approvals, authority rechecks, state versions, terminal guards, action receipts, bounded retries/capacity, measured timing and durable attempt events remain in the candidates. SQLite writer admission and Registry stale-grant refresh are retained. The shared backend preserves its older approved-revision lifecycle; the tenant Run handlers retain failed-readiness revalidation.
+
+The shared gate exposed a missing `calendar_intent` module already required by the baseline frozen-action checker. Restoring the existing validator repaired six schedule failures without bypassing calendar validation. The original failing selection remains in `shared-final-source-gates-before-calendar-repair`.
+
+## 18. Source control, reproduction and quality gates
+
+The previous phase changes were committed together with Phase 4, followed by reviewed release-integrity corrections. The source manifest binds the exact commit, each backend variant and the frontend. Compatibility overlays in `deployment/variants/` preserve existing deployed business differences; they are source patches, not credentials or tenant database snapshots. All four variants were exported from commit `288152c5a368bdcef572a5ce1c5ab15bbdbe6a07` and their managed hashes verified against the versioned index (`reproduction-activation-*.log`). Eliminating historical variant drift remains maintenance work.
+
+Private configuration, database backups and runtime state remain outside publication. The source audit and secret-pattern checks found no matching credential material in the selected publication; this is a scoped check, not proof that every historical artifact is harmless. Existing OpenSpec files were preserved separately and not used for Phase 4. Python 3.12 constraints, Node 22.23.4 and the npm lockfile define the verified toolchain. Python constraints are platform-specific pins, not wheel hashes.
+
+Permanent backend gates require architecture, versioned contracts, dependency/lock checks, execution/authorization/reliability/persistence/reference tests and disposable PostgreSQL checks. Activation rejects missing, failed, stale or wrong-variant receipts and changed source/build hashes. A deliberate forbidden import in an isolated fixture fails the gate; removing it passes. Tests also reject fabricated incomplete receipts and detect source tampering below a private `.local` release path.
+
+The frontend gate requires focused trace/Stop tests, type checking, lint and production build. The final clean receipt is `frontend-gates-activation/gate.json`; every command was rerun with the corrected source-manifest exclusions. An earlier receipt that incorrectly included generated cache logs is retained as historical evidence rather than used for activation.
+
+GitHub Actions was explicitly approved by the user and published using checkout, setup-python, setup-node and upload-artifact. The [hosted run for the deployed source commit](https://github.com/Aravindbellcorp/Praxi-Agentic-AI-Builder/actions/runs/46052490805) completed successfully. Actual status is recorded in `hosted-ci-final.json`; configuration alone is not treated as a passing hosted run.
+
+| Backend candidate | Final focused backend selection | Disposable PostgreSQL selection |
+| --- | --- | --- |
+| shared | 73 passed, 223 warnings in 514.39s (0:08:34) | 6 passed, 2 warnings in 8.51s |
+| simpsons | 74 passed, 223 warnings in 529.32s (0:08:49) | 6 passed, 2 warnings in 7.27s |
+| subway | 73 passed, 223 warnings in 368.89s (0:06:08) | 6 passed, 2 warnings in 9.18s |
+
+Selections overlap and must not be summed. Shared/Subway explicitly omit the Simpsons-only paraphrase test because those preserved variants do not own its planning module; Simpsons and canonical hosted CI include it. Final frontend checks: six tests passed, type checking passed, focused lint passed and production build passed. This is not a full repository test-suite or authenticated browser claim. Earlier interrupted/superseded gate runs are not passing evidence.
+
+The reference regression uses actual ontology/compiler/Registry/CrewAI/runtime paths with mocked model and provider transports. It checks registered capability selection, exact source record IDs, downstream evidence/report consistency, typed agent/tool records and zero external effects. Persistence checks include bounded cross-process SQLite writer contention without transaction replay and a disposable backup/restore integrity check. Schedule checks cover restart recovery, stale ownership, concurrent occurrence deduplication, confirmed-send replay protection, uncertain effects and cancellation/isolation.
+
+Controlled disposable concurrency completed four independent read workflows in 1,246.478 ms with peak two model calls. Reload preserved all four completed states. A hanging provider timed out to its caller in 20.124 ms but retained its occupied capacity until the underlying call settled; excess work was rejected. These mocked-provider measurements are not production load/soak or scalability qualification.
+
+Outstanding dependency findings after the compatible Vite patch: **one high and nine moderate**, recorded by the final npm audit. The remaining high Zod finding requires a reviewed major-version migration across existing APIs. Zero-vulnerability status is not claimed.
+
+## 19. Deployment, data preservation and rollback
+
+All five services were activated from the verified isolated release: shared API, shared worker, Simpsons, Subway and frontend. Frontend build ID: `v3nNgW9PL4iJuKVmcvV6q`. Nginx and Mongo were retained. No DDL migration or production PostgreSQL migration occurred. Production persistence diagnostics report SQLite; PostgreSQL checks used a disposable cluster.
+
+Activation waited for a safe work boundary, stopped the affected services, created ten consistent SQLite backups with integrity checks and private service snapshots, then installed `~~~~~~~stabilization-phase4.conf`. Authenticated readiness and active service checks passed. `state-preservation.json` compares original revisions, isolation/source bindings, action effects and schedule configurations against the preactivation backups. The original workflow revision counts were 85,189 shared, 115 Simpsons and 118 Subway; schedule counts were 0, 10 and 22. This comparison precedes new acceptance workflows; those subsequently add legitimate revisions/runs. Worker leases/heartbeats, Subway workspace settings and schedule polling records changed during normal startup; original schedule configurations remained equal.
+
+The activation manifest, `deployment-result.json`, `database-backups.json`, `state-preservation.json` and `final-verification.json` are private release evidence under `/home/raf/agentic-ai-builder/.local/stabilization-phase4-release-20261127T175803Z`. Operational logs retain private permissions and sanitize payloads. They do not dump all raw datasets or automatically trace every function.
+
+For code rollback, inspect current drop-ins first. Removing only the Phase 4 drop-in from the five affected services, reloading systemd and restarting those services selects their preceding release (Subway's Registry fix; Phase 3 for the others). Preserve current databases. Do not restore old backups over newer legitimate activity as routine code rollback. The first activation failed readiness because launcher/configuration data roots disagreed. Automatic rollback restored prior overrides without restoring old databases. The operator-root fix was then probed under the actual configurations and all backend gates rerun before successful deployment. Evidence from the real failed activation is retained in `failed-activation-1/`; it was not a deliberate production fault injection.
+
+## 20. Phase 4 live acceptance actually performed
+
+| Tenant | Workflow | Run | Outcome |
+| --- | --- | --- | --- |
+| Simpsons | `cw_42e90c66ef684a76e2afaf1e` | `run_dee16db88a814b61b864ba0c2f2770be` | `completed` |
+| Subway | `cw_a27e8df7716e0ca4160fc493` | `run_930d06b92d3143c2982ab55f57668380` | `completed` |
+
+Actual Simpsons prompt: Count engine complaint tickets by recorded status and prepare an evidence-backed report. Do not perform external actions.
+
+Actual Subway prompt: Summarize purchase-order counts and total values by status and currency. Include all matching authorized records and prepare an evidence-backed report. Do not perform external actions.
+
+Correlation IDs: `phase4_verify_simpsons_20261127T190757` and `phase4_verify_subway_20261127T190758`. Their private live JSON records retain selected source/ontology context, attempt contracts, timing, output/evidence references, independent comparisons and actual errors where applicable. Sanitized correlated log samples are retained separately. Both verification workflows disallow external writes and had zero external effect records.
+
+Simpsons independent comparison: 5810 records, 3 groups, metadata revision 16, matched=True. A mutable source comparison is an independent read near execution time, not a shared atomic snapshot.
+
+Subway independent comparison: Dataset subway-demonstration-v1, SHA-256 e29d250b172a64701e3af577a8fa4c5db77d5662e68f3c1ddfd1bfeda128f80c; 8 source records, 5 groups, matched=True. This was the immutable modeled demonstration dataset, not production purchasing activity. The query scanned all eight records, returned all five groups and had no remaining pages.
+
+Existing Purchase Order Status Report (`cw_01c68b78a90201a753ed7b25`): recorded status `paused_for_approval`, run `run_ea4c047cb4f74bc49a2cc96243490420`. The query and email-content preparation completed; `send_purchase_order_report_email` remained `waiting_for_approval`, with zero external effect records. Verification used normal compilation/Run paths and did not submit email approval. See `existing-purchase-order-verification.json` for exact readiness, completed outputs, pending approvals or blocking details. A waiting email approval is not successful delivery.
+
+Public frontend accessibility, authenticated direct APIs, current worker heartbeats, adapter readiness and tenant authentication rejection were checked. Authorized tenant assertions used the existing server transport; no browser login was bypassed. Authenticated public browser acceptance remains outstanding.
+
+## 21. Manager acceptance instructions
+
+Open https://praxi.bellcorpstudio.com/login and sign in normally. Use separate browser profiles for tenants. The following are manual acceptance instructions, not a claim they were all executed.
+
+**A — Simpsons:** In Overview enter: “Count engine complaints grouped by recorded status and prepare an evidence-backed report. Include all matching authorized records. Do not perform external actions.” Review source and plan, save and Run once; verify counts, coverage, evidence and actual trace status. Operating-hours acceptance remains blocked on approved population/field semantics.
+
+**B — Subway:** Enter: “Analyze purchase-order counts and total values by status and currency using all authorized records. Prepare an evidence-backed report without performing external actions.” Keep currency totals separate and inspect source freshness/coverage; modeled demonstration data cannot establish production purchasing activity.
+
+**C — Existing workflow:** Open Purchase Order Status Report. Inspect existing active/pending runs before clicking Run once. Confirm no stale assignment, normal readiness checks, completed reads/report and visible email approval. Do not approve an unwanted email for testing.
+
+**D — Trace:** Open a completed run and each step/attempt. Inspect its own inputs, outputs, duration, error and evidence references. Refresh; persisted information should agree.
+
+**E — Isolation:** Sign in separately to Simpsons and Subway. Check their own Knowledge Map, ontologies, authorized datasets and workflow history. No foreign tenant evidence should be visible.
+
+**F — Schedule:** On dedicated test resources create a near-term schedule with an explicit timezone. Verify actual firing, durable history, retries and cancellation. Preserve existing schedules; remove only temporary test automation.
+
+**G — Cancellation:** Start an authorized multi-step read workflow and use Stop while active. Verify no new work starts, completed evidence remains, cancellation persists after refresh, and late responses cannot advance the run. Inject provider failures/restarts only on dedicated test resources.
+
+Record PASS/FAIL/BLOCKED, prompt, workflow/run/correlation IDs and expected versus actual results. Browser Console/Network and correlated backend logs help diagnose failures; do not publish credentials or unredacted network exports.
+
+## 22. Operational commands and remaining qualification
+
+Discover the active application rather than assuming an old path:
+
+```bash
+systemctl is-active agentic-builder-backend.service agentic-builder-worker.service agentic-builder-simpsons.service agentic-builder-subway.service agentic-builder-frontend.service
+service=agentic-builder-subway.service
+app="$(systemctl show "$service" --property=WorkingDirectory --value)"
+pid="$(systemctl show "$service" --property=MainPID --value)"
+release="$(dirname "$(dirname "$app")")"
+cat "$app/runtime/release.json"
+tail -n 100 -F "$app/.local/logs/builder-$pid.txt"
+journalctl -u "$service" -n 100 --no-pager
+```
+
+Use the configured `BUILDER_LOG_DIR` if overridden. Recompute PID after restart. Filter a known run/correlation identifier using `rg -F 'ACTUAL_ID' "$app/.local/logs"`. Durable attempts are in `runtime_runs.document.execution_contracts`, scoped by workspace and run ID; normal authenticated `GET /runs/{run_id}`, `/runs/{run_id}/events` and `/worker-health` expose execution/health information. Worker health includes actual persistence and process capacity; local buffering is not proof of remote telemetry receipt.
+
+Actual gate commands executed from each candidate app used its isolated project root and disposable test DSN:
+
+```bash
+cd "$app"
+BUILDER_PROJECT_ROOT="$app" BUILDER_TEST_POSTGRES_DSN="$test_dsn" "$release/venv/bin/python" -m scripts.release_gate --variant subway --postgres --evidence "$release/subway-final-source-gates"
+"$release/venv/bin/python" -m scripts.check_architecture --root "$app"
+PATH=/home/raf/.nvm/versions/node/v22.23.4/bin:$PATH "$release/venv/bin/python" -m scripts.frontend_release_gate --root "$release" --evidence "$release/frontend-gates-activation"
+```
+
+The disposable cluster was stopped after checks; set up a new isolated DSN before rerunning PostgreSQL tests. Never substitute production credentials. Detailed actual subprocess commands and exit codes are in each gate JSON. Source export uses `python -m scripts.release_artifacts --repository /home/raf/agentic-ai-builder --revision 288152c5a368bdcef572a5ce1c5ab15bbdbe6a07 --variant subway --destination NEW_EMPTY_DIRECTORY --gate "$release/subway-final-source-gates/gate.json"`.
+
+`python -m scripts.activate_release --manifest "$release/manifest.json"` is a **preactivation** integrity check; after activation it intentionally rejects because the expected previous WorkingDirectory has changed. Postactivation source/build/metadata verification is recorded in `final-verification.json`. Review current drop-ins with `systemctl cat "$service"` before a rollback.
+
+Remaining qualification: authenticated browser coverage; full load/soak and provider-specific external-write/reconciliation testing; remote OpenTelemetry receipt; real production Subway purchasing data; approved Simpsons operating-hours definitions; complete historical variant convergence; and the outstanding dependency findings. No unconditional exactly-once, unrestricted production readiness or full-roadmap acceptance is claimed.
+
+
+### Inspect persisted attempt identities and timing
+
+Use the recorded tenant run below, or substitute an authorized run from that tenant:
+
+```bash
+"$release/venv/bin/python" - <<'PYCODE'
+from pathlib import Path
+import json, sqlite3
+path = Path('/home/raf/agentic-ai-builder/.local/tenants/subway/workflows.sqlite3')
+with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+    row = db.execute('SELECT document FROM runtime_runs WHERE workspace=? AND run_id=?',
+                     ('client-subway', 'run_930d06b92d3143c2982ab55f57668380')).fetchone()
+    run = json.loads(row[0])
+    for invocation, record in run['execution_contracts'].items():
+        request, result = record['request'], record.get('result', {})
+        print(invocation, request['kind'], request.get('attempt'), result.get('status'),
+              result.get('source_lineage', {}).get('execution_timing'))
+PYCODE
+```
+
+### Verify current managed source against the deployment manifest
+
+```bash
+cd /home/raf/agentic-ai-builder
+"$release/venv/bin/python" - "$release/manifest.json" <<'PYCODE'
+import json, sys
+from pathlib import Path
+from scripts.release_artifacts import hashes
+manifest = json.loads(Path(sys.argv[1]).read_text())
+for backend in manifest['backends']:
+    assert hashes(Path(backend['directory'])) == backend['source_hashes']
+    print(backend['variant'], 'source hashes match')
+PYCODE
+```
+
+### Code rollback commands
+
+Inspect `systemctl cat` for each service before using these commands. They remove only this release's overrides and retain current databases. These commands were documented, not executed as a final rollback:
+
+```bash
+for unit in agentic-builder-backend.service agentic-builder-worker.service agentic-builder-simpsons.service agentic-builder-subway.service agentic-builder-frontend.service; do
+  sudo rm -- "/etc/systemd/system/$unit.d/~~~~~~~stabilization-phase4.conf"
+done
+sudo systemctl daemon-reload
+sudo systemctl restart agentic-builder-backend.service agentic-builder-worker.service agentic-builder-simpsons.service agentic-builder-subway.service agentic-builder-frontend.service
+```
+
+Saved workflows with stale source pins still require an explicitly reviewed replan/new revision through Overview. Source-pin rejection is not bypassed by the Registry assignment refresh. The Simpsons operating-hours meanings remain unresolved; recorded hour-meter and hours-covered fields must not be silently treated as equivalent approved business measures.
