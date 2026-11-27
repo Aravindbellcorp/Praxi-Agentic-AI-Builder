@@ -158,4 +158,5 @@ it('distinguishes missing setup from transient search failure and uncertain writ
  const {compositionFailureMessage}=await import('@/api/compositions');
  expect(compositionFailureMessage('SEARCH_DEPENDENCY_UNAVAILABLE')).toContain('missing runtime dependency');
  expect(compositionFailureMessage('ACTION_EFFECT_UNVERIFIED')).toContain('unconfirmed outcome');
+ expect(compositionFailureMessage('ADAPTER_DEPENDENCY_UNAVAILABLE')).toContain('An execution adapter');
 });

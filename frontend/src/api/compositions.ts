@@ -22,7 +22,8 @@ export function preparationGapMessage(gap:Record<string,unknown>) {
 
 export function compositionFailureMessage(code: string | null) {
  if(['SEARCH_UNAVAILABLE','SEARCH_BUSY','SEARCH_BACKEND_TIMEOUT'].includes(code??'')) return 'Public search did not return usable results within its allowed time. Completed work remains saved.';
- if(['SEARCH_DEPENDENCY_UNAVAILABLE','ADAPTER_DEPENDENCY_UNAVAILABLE'].includes(code??'')) return 'Public search requires a missing runtime dependency. Workspace setup must be repaired before retrying.';
+ if(code==='SEARCH_DEPENDENCY_UNAVAILABLE') return 'Public search requires a missing runtime dependency. Workspace setup must be repaired before retrying.';
+ if(code==='ADAPTER_DEPENDENCY_UNAVAILABLE') return 'An execution adapter is missing a runtime dependency. Workspace setup must be repaired before retrying.';
  if(code==='ACTION_EFFECT_UNVERIFIED') return 'An external action has an unconfirmed outcome. Check its saved receipt and provider status before retrying.';
  if(code==='INVESTIGATION_AGENT_REFERENCE') return 'Execution stopped because the agent summary contained an unsupported or missing source citation.';
  if(code==='INVESTIGATION_AGENT_OUTPUT') return 'Execution stopped because the agent summary did not match the required result format.';
