@@ -126,3 +126,76 @@ def test_search_sdk_guard_preserves_parent_cancellation(search,monkeypatch):
         with pytest.raises(RuntimeFailure) as caught:connector.execute(None,dict(query='public guidance',region='in-en',max_results=1),'read',clock[0]+30)
         assert caught.value.code=='EXECUTION_STOPPED' and len(calls)==1
     finally:_execution_check.reset(marker)
+
+
+@pytest.mark.parametrize('supervised,expected_checks', [(False,4),(True,2)])
+def test_subprocess_wait_avoids_duplicate_supervisor_checks(monkeypatch,supervised,expected_checks):
+    from runtime import supplier_search
+    from runtime.search_diagnostics import SearchDiagnostic
+    import subprocess
+    checks=[]
+    class Process:
+        returncode=0
+        stdin=stdout=SimpleNamespace(close=lambda:None)
+        calls=0
+        def communicate(self,**kwargs):
+            self.calls+=1
+            if self.calls<3:raise subprocess.TimeoutExpired('worker',.1)
+            return json.dumps({'rows':[]}),''
+        def poll(self):return 0
+        def wait(self,**kwargs):return 0
+    monkeypatch.setattr('subprocess.Popen',lambda *a,**kw:Process())
+    monkeypatch.setattr('runtime.execution_control.check_execution',lambda:checks.append(1))
+    result=supplier_search.backend_search({},'bing_rss',time.monotonic()+5,SearchDiagnostic(supervised=supervised))
+    assert result['rows']==[] and len(checks)==expected_checks
+
+
+@pytest.mark.parametrize('arrival,accepted',[(100.04,True),(100.06,False)])
+def test_provider_deadline_uses_observed_arrival_before_authority_validation(monkeypatch,arrival,accepted):
+    from runtime.supplier_search import backend_search
+    from runtime.search_diagnostics import SearchDiagnostic
+    clock=[100.];checks=[]
+    class Process:
+        returncode=0
+        stdin=stdout=SimpleNamespace(close=lambda:None)
+        def communicate(self,**kwargs):
+            clock[0]=arrival
+            return json.dumps({'rows':[], '_received_at':0}),''
+        def poll(self):return 0
+        def wait(self,**kwargs):return 0
+    def check():checks.append(clock[0]);clock[0]+=.02
+    monkeypatch.setattr('subprocess.Popen',lambda *a,**kw:Process())
+    monkeypatch.setattr('runtime.execution_control.check_execution',check)
+    monkeypatch.setattr('runtime.supplier_search.time.monotonic',lambda:clock[0])
+    if accepted:
+        result=backend_search({},'bing_rss',100.05,SearchDiagnostic(supervised=True))
+        assert result['_received_at']==arrival and clock[0]>100.05 and len(checks)==2
+    else:
+        with pytest.raises(RuntimeFailure) as caught:backend_search({},'bing_rss',100.05,SearchDiagnostic(supervised=True))
+        assert caught.value.code=='SEARCH_BACKEND_TIMEOUT' and len(checks)==1
+
+
+def test_supervised_subprocess_is_still_killed_on_authority_revocation(monkeypatch):
+    from runtime.supplier_search import backend_search
+    from runtime.search_diagnostics import SearchDiagnostic
+    from runtime.execution_control import InvocationCapacity
+    import subprocess
+    started=Event();reaped=Event();diagnostic=SearchDiagnostic(supervised=True)
+    class Process:
+        returncode=None
+        stdin=stdout=SimpleNamespace(close=lambda:None)
+        def communicate(self,**kwargs):
+            started.set();time.sleep(.01)
+            raise subprocess.TimeoutExpired('worker',.01)
+        def poll(self):return self.returncode
+        def kill(self):self.returncode=-9
+        def wait(self,**kwargs):reaped.set();return self.returncode
+    process=Process()
+    monkeypatch.setattr('subprocess.Popen',lambda *a,**kw:process)
+    def check():
+        if started.is_set():raise RuntimeFailure('OPERATION_NOT_AUTHORIZED','Revoked')
+    with pytest.raises(RuntimeFailure) as caught:
+        guarded_call(check,lambda:backend_search({},'bing_rss',time.monotonic()+2,diagnostic),
+            timeout=2,timeout_code='TOOL_TIMEOUT',cancel=diagnostic.stop,capacity=InvocationCapacity(1))
+    assert caught.value.code=='OPERATION_NOT_AUTHORIZED'
+    assert diagnostic.stopped.is_set() and process.returncode==-9 and reaped.wait(.5)

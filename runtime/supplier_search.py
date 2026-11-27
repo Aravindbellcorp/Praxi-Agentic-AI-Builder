@@ -137,18 +137,22 @@ def backend_search(inputs, backend, deadline, diagnostic):
             except subprocess.TimeoutExpired:
                 payload = None
                 # The outer runtime guard checks current authority continuously.
-                # Standalone calls also honor their context's execution checks.
-                check_execution()
-        check_execution()
+                # Do not compile/revalidate the same workflow concurrently in
+                # both threads on every poll. Standalone calls retain checks.
+                if not diagnostic.supervised:check_execution()
+        received_at = time.monotonic()
+        if received_at >= deadline:
+            raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
+        check_execution()  # Fresh authority before accepting a provider result.
         if diagnostic.stopped.is_set():
             raise RuntimeFailure('EXECUTION_STOPPED', 'Public search was stopped.')
-        if time.monotonic() >= deadline:
-            raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.', 503)
         if process.returncode != 0:
             return dict(outcome='backend_error')
         result = json.loads(output)
         if not isinstance(result, dict):
             return dict(outcome='backend_error')
+        # Parent-observed arrival, never a timestamp supplied by a provider.
+        result['_received_at'] = received_at
         return result
     finally:
         if process is not None:
@@ -209,7 +213,6 @@ class SupplierSearchConnector(Connector):
                 diagnostic.append(detail)
                 locked = False
                 try:
-                    check_execution()
                     if time.monotonic() >= attempt_deadline:
                         raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT', 'Search attempt deadline expired.',503)
                     locked = self.search_lock.acquire(timeout=max(0,min(.5,attempt_deadline-time.monotonic())))
@@ -218,9 +221,11 @@ class SupplierSearchConnector(Connector):
                         continue
                     pause = min(max(0,type(self).next_search-time.monotonic()),max(0,attempt_deadline-time.monotonic()))
                     while pause > 0:
-                        time.sleep(min(.1,pause));check_execution()
+                        time.sleep(min(.1,pause))
+                        if diagnostic.stopped.is_set():
+                            raise RuntimeFailure('EXECUTION_STOPPED','Public search was stopped.')
+                        if not diagnostic.supervised:check_execution()
                         pause=min(max(0,type(self).next_search-time.monotonic()),max(0,attempt_deadline-time.monotonic()))
-                    check_execution()
                     if diagnostic.stopped.is_set():
                         raise RuntimeFailure('EXECUTION_STOPPED','Public search was stopped.')
                     if time.monotonic() >= attempt_deadline:
@@ -228,7 +233,9 @@ class SupplierSearchConnector(Connector):
                     type(self).next_search = time.monotonic()+1
                     response = backend_search(inputs, backend, attempt_deadline, diagnostic)
                     check_execution()
-                    if time.monotonic() >= attempt_deadline:
+                    # Provider time is bounded at arrival. Runtime verification
+                    # still consumes the enclosing invocation/run deadline.
+                    if response.get('_received_at', time.monotonic()) >= attempt_deadline:
                         raise RuntimeFailure('SEARCH_BACKEND_TIMEOUT','Search attempt deadline expired.',503)
                     if response.get('outcome') == 'dependency_unavailable':
                         detail['outcome'] = 'dependency_unavailable'

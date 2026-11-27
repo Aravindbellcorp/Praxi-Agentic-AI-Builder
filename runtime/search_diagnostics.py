@@ -8,7 +8,10 @@ import time
 current_search = ContextVar('public_search_diagnostics', default=None)
 
 class SearchDiagnostic:
-    def __init__(self):
+    def __init__(self, *, supervised=False):
+        # Only the owning runtime sets this after installing its cancellation
+        # hook. Standalone callers still check authority during every wait.
+        self.supervised = supervised
         self.lock = Lock()
         self.stopped = Event()
         self.process = None

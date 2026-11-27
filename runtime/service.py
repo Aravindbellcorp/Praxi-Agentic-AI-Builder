@@ -425,7 +425,7 @@ class RuntimeService:
         policy_marker = policy_resolver.set(lambda: self.governance.effective(run))
         marker = model_limits_required.set('max_tokens' in self.governance.effective(run)['limits'])
         from .search_diagnostics import current_search, SearchDiagnostic
-        search_diagnostic = SearchDiagnostic() if kind=='tool' and tool_node is not None and tool_node.get('tool_id')=='supplier_web_search' else None
+        search_diagnostic = SearchDiagnostic(supervised=True) if kind=='tool' and tool_node is not None and tool_node.get('tool_id')=='supplier_web_search' else None
         diagnostic_marker = current_search.set(search_diagnostic)
         if search_diagnostic is not None:
             previous_cancel = cancel
