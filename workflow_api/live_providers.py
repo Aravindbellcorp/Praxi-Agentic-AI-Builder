@@ -409,11 +409,13 @@ def create_configured_app(env=None, database=None, client=None, model_factory=No
     procurement_settings = procurement_configuration(env)
     if procurement_settings:
         extend_registry(config, procurement_settings)
+    from runtime.executors import validate_registration
+    validate_registration(config)
     model, rates, tokenizers = model_configuration(env)
     registry_path = isolation.database.parent / 'registry.json' if isolation else REGISTRY
     registry_path.parent.mkdir(parents=True, exist_ok=True)
     private_write(registry_path, json.dumps(config, indent=2) + '\n')
-    app = create_app(dev_auth=True, roles=['admin', 'approver'], runtime_enabled=True,
+    app = create_app(dev_auth=True, roles=['admin', 'approver'], runtime_enabled=True, logging_env=env,
                      registry_config=registry_path, database=database or env.get('BUILDER_DATABASE_URL'), start_workers=False, planning_available=True,
                      environment_name=mode, ui_origins=allowed_origins,
                      planner_timeout_seconds=int(env.get('BUILDER_PLANNER_TIMEOUT_SECONDS', '180')),planning_worker_enabled=False, google_oauth_config=env)
@@ -430,7 +432,7 @@ def create_configured_app(env=None, database=None, client=None, model_factory=No
     from openai import OpenAI
     from planner import PlannerService
     from runtime.connectors import SMTPConnector, GoogleSheetsConnector
-    from runtime.crew import CrewExecutor
+    from workflow_api.agent_models import CrewExecutor
     from runtime.model import OpenAIModelFactory
     from runtime.worker import RuntimeWorker
     from .scheduler import TriggerScheduler
@@ -447,7 +449,8 @@ def create_configured_app(env=None, database=None, client=None, model_factory=No
         validate_record_workflow(workflow, targets)
         validate_email_workflow(workflow, allow_automatic=direct_send, managers=allowed_recipients)
         from planner.validation import validate_output_mappings
-        validate_output_mappings(workflow, {item['definition']['tool_id']: item['definition']['output_schema'] for item in config['tools']})
+        validate_output_mappings(workflow, {item['definition']['tool_id']: item['definition']['output_schema'] for item in config['tools']},
+            {item['definition']['tool_id']: item['definition']['input_schema'] for item in config['tools']})
         from .sheet_discovery import validate_discovered_setup
         validate_discovered_setup(workflow, workflow.get('metadata', {}).get('sheet_catalog', []))
     service.configuration_validator = validate_configuration
@@ -578,6 +581,13 @@ def create_configured_app(env=None, database=None, client=None, model_factory=No
         from .resource_limits import ResourcePolicy,ResourceControls
         from .scheduler import LifecycleDispatchWorker
         runner.runtime.resource_controls=ResourceControls(service.store,ResourcePolicy.from_environment(env))
+    from runtime.executors import ToolExecutor
+    for adapter_status in ToolExecutor.adapters(runner, auth):
+        if adapter_status['status']=='disabled' and adapter_status['error_code']!='TOOL_NOT_ENABLED':
+            import logging
+            from shared.operational_logging import log_event
+            log_event(logging.getLogger(__name__),'execution.adapter.disabled',status='disabled',
+                      component=adapter_status['tool_id'],error_code=adapter_status['error_code'])
     workers = [TriggerScheduler(service, lookup, interval=1,dispatch=not multi_active), RuntimeWorker(runner, lookup,concurrency=concurrency,fair=multi_active)]
     if multi_active:workers.append(LifecycleDispatchWorker(service,concurrency=concurrency))
     if procurement_worker:

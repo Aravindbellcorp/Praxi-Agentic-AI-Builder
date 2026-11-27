@@ -1,6 +1,7 @@
 """Owned, expiring, metadata-bound read-only query plans and execution."""
 from __future__ import annotations
 
+from shared.operational_logging import logged_operation
 from runtime.execution_control import controlled_response
 
 import json
@@ -504,6 +505,7 @@ class DataQueries:
             with self.slot_available:
                 self.slot_available.wait(min(.1, max(0, deadline-time.monotonic())))
 
+    @logged_operation('database.query')
     def execute(self, auth, body, *, saved_snapshot=None, deadline=None, wait_for_slot=False, before_execute=None):
         if wait_for_slot and deadline is None:
             deadline = time.monotonic()+45

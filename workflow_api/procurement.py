@@ -1,3 +1,4 @@
+import os
 """Procurement Phase 1 on the existing authenticated MESH service and runtime."""
 from copy import deepcopy
 import hashlib
@@ -20,7 +21,7 @@ from .procurement_quotes import ProcurementQuotes
 from .procurement_fulfilment import ProcurementFulfilment, SETTINGS as FULFILMENT_SETTINGS, validate_settings
 from runtime.supplier_search import SEARCH, PAGE, SupplierSearchConnector
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('BUILDER_PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 START_ID = 'procurement_start'
 START = definition(START_ID, 'procurement', 'procurement_start',
     'Start the reviewed BOQ and RFQ project; external actions require separate approvals.',

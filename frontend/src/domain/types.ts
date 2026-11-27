@@ -100,7 +100,7 @@ export interface Agent {
   requireApproval?: boolean | undefined;
 }
 
-export type StepStatus = "success" | "paused" | "approved" | "rejected" | "failed" | "blocked" | "skipped";
+export type StepStatus = "success" | "paused" | "approved" | "rejected" | "failed" | "blocked" | "skipped" | "cancelled";
 export type RunStatus = "running" | "paused" | "completed" | "rejected" | "failed" | "blocked";
 
 export interface RunStep {

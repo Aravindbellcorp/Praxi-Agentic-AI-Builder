@@ -1,5 +1,10 @@
 """Worker polling uses fresh server authentication, never stored roles/scopes."""
 import json
+import logging
+from shared.operational_logging import log_event, operation
+from .service import RuntimeFailure
+
+LOG = logging.getLogger(__name__)
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
@@ -22,6 +27,8 @@ class RuntimeWorker:
     def drain(self):
         runtime = self.runner.runtime
         runtime.expire_runs()
+        due = "COALESCE(CAST(json_extract(document,'$.lease_until') AS DOUBLE PRECISION),0)<=? AND COALESCE(CAST(json_extract(document,'$.available_at') AS DOUBLE PRECISION),0)<=? AND (json_extract(document,'$.status')!='paused_for_approval' OR COALESCE(CAST(json_extract(document,'$.approval_context.expires_at') AS DOUBLE PRECISION),0)<=?)"
+        now = runtime.clock()
         with runtime.store.transaction(write=False) as db:
             if self.fair:
                 workspaces=[r[0] for r in db.execute("SELECT DISTINCT workspace FROM runtime_runs WHERE json_extract(document,'$.status') IN ('queued','running','paused_for_approval') ORDER BY workspace LIMIT 1000").fetchall()]
@@ -35,19 +42,19 @@ class RuntimeWorker:
                 rows=[row for group in zip_longest(*batches) for row in group if row is not None]
                 self.workspace_cursor+=min(len(workspaces),self.batch_size)
             else:
-                rows = db.execute("SELECT rowid,document FROM runtime_runs WHERE rowid>? AND json_extract(document,'$.status') IN ('queued','running','paused_for_approval') ORDER BY rowid LIMIT ?",(self.cursor,self.batch_size)).fetchall()
+                rows = db.execute("SELECT rowid,document FROM runtime_runs WHERE rowid>? AND json_extract(document,'$.status') IN ('queued','running','paused_for_approval') AND "+due+" ORDER BY rowid LIMIT ?",(self.cursor,now,now,now,self.batch_size)).fetchall()
             if not rows and not self.fair:
                 self.cursor=0
-                rows = db.execute("SELECT rowid,document FROM runtime_runs WHERE rowid>? AND json_extract(document,'$.status') IN ('queued','running','paused_for_approval') ORDER BY rowid LIMIT ?",(self.cursor,self.batch_size)).fetchall()
+                rows = db.execute("SELECT rowid,document FROM runtime_runs WHERE rowid>? AND json_extract(document,'$.status') IN ('queued','running','paused_for_approval') AND "+due+" ORDER BY rowid LIMIT ?",(self.cursor,now,now,now,self.batch_size)).fetchall()
         def execute(row):
-            if self.stop_event.is_set():return None
+            if self.stop_event.is_set():return 'deferred', None
             self.cursor=row[0]
             run = json.loads(row[1])
             if run['status'] not in {'queued', 'running', 'paused_for_approval'}:
-                return None
-            if run.get('available_at',0)>runtime.clock():return None
-            if run['status']=='running' and run.get('lease_until',0)>runtime.clock():return None
-            if run['status']=='paused_for_approval' and run.get('approval_context',{}).get('expires_at',0)>runtime.clock():return None
+                return 'deferred', None
+            if run.get('available_at',0)>runtime.clock():return 'deferred', None
+            if run['status']=='running' and run.get('lease_until',0)>runtime.clock():return 'deferred', None
+            if run['status']=='paused_for_approval' and run.get('approval_context',{}).get('expires_at',0)>runtime.clock():return 'deferred', None
             # Authentication adapters may reject expired/revoked identities. The
             # worker does not reconstruct executable authority from run records.
             try:
@@ -56,7 +63,7 @@ class RuntimeWorker:
                 if not revoked:
                     try:
                         runtime.authorize(auth, 'workflow.execute', {'admin', 'builder'})
-                    except Exception:
+                    except RuntimeFailure:
                         revoked = True
                 if revoked:
                     # Only the trusted worker performs this transition. Stored
@@ -68,18 +75,35 @@ class RuntimeWorker:
                             current['error_code'] = 'EXECUTION_AUTHORITY_REVOKED'
                             runtime.event(db, current, 'runtime.denied', dict(error_code='EXECUTION_AUTHORITY_REVOKED'))
                             runtime.transition(db, current, 'blocked')
-                    return None
-                return self.runner.advance(run['run_id'], auth)
-            except Exception:
-                return None
+                    log_event(LOG, 'worker.dispatch.denied', status='denied', run_id=run['run_id'], workspace_id=run['workspace_id'], error_code='EXECUTION_AUTHORITY_REVOKED')
+                    return 'denied', None
+                with operation(LOG, 'worker.dispatch', run_id=run['run_id'], workspace_id=run['workspace_id'], request_id=run.get('request_id'), correlation_id=run.get('correlation_id')):
+                    result = self.runner.advance(run['run_id'], auth)
+                with runtime.store.transaction(write=False) as db:
+                    saved = db.execute('SELECT document FROM runtime_runs WHERE workspace=? AND run_id=?', (run['workspace_id'],run['run_id'])).fetchone()
+                    current = json.loads(saved[0]) if saved else {}
+                if current.get('error_code') == 'EXECUTION_AUTHORITY_REVOKED':
+                    return 'denied', None
+                if result is None or result.get('status') == 'queued' or current.get('state_version',0) == run.get('state_version',0):
+                    return 'deferred', None
+                return 'advanced', result
+            except Exception as error:
+                log_event(LOG, 'worker.dispatch.failed', level=logging.ERROR, status='failed',
+                          run_id=run['run_id'], workspace_id=run['workspace_id'], request_id=run.get('request_id'),
+                          correlation_id=run.get('correlation_id'), error_code='RUNTIME_DISPATCH_FAILED', exception_type=type(error).__name__)
+                return 'failed', None
         if self.concurrency==1:
-            advanced=[result for row in rows if (result:=execute(row)) is not None]
+            outcomes = [execute(row) for row in rows]
         else:
             with ThreadPoolExecutor(max_workers=self.concurrency,thread_name_prefix='builder-execution') as pool:
-                advanced=[r for r in pool.map(execute,rows) if r is not None]
+                outcomes = list(pool.map(execute,rows))
+        counts = {name: sum(kind == name for kind, _ in outcomes) for name in ('advanced', 'deferred', 'denied', 'failed')}
+        advanced = [result for kind, result in outcomes if kind == 'advanced']
         runtime.export_traces()
-        self.health={"state":"ready","last_success":time.time(),"last_error":None,
-                     'selected':len(rows),'advanced':len(advanced),'capacity':self.concurrency}
+        self.health={"state":"degraded" if counts['failed'] else "ready",
+                     "last_success":self.health.get('last_success') if counts['failed'] else time.time(),
+                     "last_error":"RUNTIME_DISPATCH_FAILED" if counts['failed'] else None,
+                     'selected':len(rows), **counts, 'capacity':self.concurrency}
         return advanced
 
     def start(self):
@@ -90,7 +114,6 @@ class RuntimeWorker:
             while not self.stop_event.is_set():
                 try:self.drain()
                 except Exception:
-                    import logging
                     self.health['state'],self.health['last_error']='error','RUNTIME_WORKER_FAILED'
                     logging.getLogger(__name__).warning('Runtime worker failed; durable runs retained.')
                 self.stop_event.wait(self.interval)

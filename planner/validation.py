@@ -62,7 +62,7 @@ def normalize_tool_agent_capabilities(workflow: dict[str, Any]) -> None:
             agent['capabilities'].append(capability)
 
 
-def validate_output_mappings(workflow: dict[str, Any], tool_schemas: dict[str, Any]) -> None:
+def validate_output_mappings(workflow: dict[str, Any], tool_schemas: dict[str, Any], tool_input_schemas=None) -> None:
     agents = {a['agent_id']: a for a in workflow['agents']}
     nodes = {n['node_id']: n for n in workflow['nodes']}
     for node in workflow['nodes']:
@@ -98,6 +98,19 @@ def validate_output_mappings(workflow: dict[str, Any], tool_schemas: dict[str, A
                                                  field=f'nodes.{node["node_id"]}.configuration.input_mapping.{name}')
                         break
                     schema = props.get(field, {})
+                if part is tree.body:
+                    target_schema = ((tool_input_schemas or {}).get(node.get('tool_id'), {}) if node['kind']=='tool'
+                                     else agents.get(node.get('agent_id'), {}).get('input_schema', {}))
+                    expected = target_schema.get('properties', {}).get(name, {}).get('type')
+                    actual = schema.get('type')
+                    if expected and actual:
+                        expected = {expected} if isinstance(expected,str) else set(expected)
+                        actual = {actual} if isinstance(actual,str) else set(actual)
+                        if 'number' in expected:expected.add('integer')
+                        if not actual.issubset(expected):
+                            raise PlannerFailure('OUTPUT_MAPPING_TYPE_MISMATCH',
+                                'Mapped output and consuming input types are incompatible.',
+                                field=f'nodes.{node["node_id"]}.configuration.input_mapping.{name}')
 
 
 def validate_automatic_inputs(workflow: dict[str, Any]) -> None:

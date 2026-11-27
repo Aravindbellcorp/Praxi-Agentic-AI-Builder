@@ -10,6 +10,7 @@ VERSIONS = {
     'error': 'error-format-v1', 'auth': 'auth-permissions-v1',
     'branching': 'branching-approvals-v1', 'run_status': 'run-status-versioning-v1',
     'lifecycle': 'workflow-operations-v2',
+    'execution': 'execution-invocation-v1',
 }
 
 

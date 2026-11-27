@@ -133,8 +133,8 @@ class RegistryTests(unittest.TestCase):
             self.ok(self.service.update_policy(changed, self.admin))
             reviewed = adapter.review(workflow, self.admin)
             self.assertEqual(discovery.call_count, 2)
-            self.assertFalse(reviewed['ready'])
-            self.assertIn('STALE_ASSIGNMENT', reviewed['reason_codes'])
+            self.assertTrue(reviewed['ready'], reviewed)
+            self.assertTrue(all(item['policy_version'] == changed.version for item in reviewed['items']))
 
     def test_agent_contract_negative_fixtures_and_limits(self):
         for name,code in [('incomplete-agent','VALIDATION_FAILED'),('overprivileged-agent','AGENT_NOT_AUTHORIZED'),

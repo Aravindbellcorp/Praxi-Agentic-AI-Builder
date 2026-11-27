@@ -3,6 +3,7 @@
 Retrieval is not a policy approval, join grant or rule interpreter. Provider step
 references are validated; provenance is constructed only from saved documents.
 """
+from shared.operational_logging import logged_operation
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -37,6 +38,7 @@ def digest(value):
     return sha256(canonical(value).encode()).hexdigest()
 
 
+@logged_operation('knowledge.retrieve')
 def retrieve(store, auth, objective, version_id=None, *, concept_ids=None, relationship_ids=None):
     """No initialization, source DB calls, provider calls or writes."""
     result = dict(retrieval_version=VERSION, state='not_configured', version_id=None,

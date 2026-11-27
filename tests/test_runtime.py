@@ -484,7 +484,8 @@ class ObservabilityTests(RuntimeFixture):
                 return Span()
         run = self.runtime.create_run(self.request(), self.auth)
         self.runtime.observer = OpenTelemetryObserver(Tracer())
-        self.assertEqual(self.runtime.export_traces(), 1)
+        self.runtime.cancel_run(run['run_id'],self.auth)
+        self.assertEqual(self.runtime.export_traces(), 3)
         self.assertEqual(self.runtime.export_traces(), 0)
         attributes = spans[0][1]['attributes']
         self.assertEqual(attributes['run_id'], run['run_id'])
@@ -712,7 +713,8 @@ class OpenTelemetrySdkTests(RuntimeFixture):
         provider.add_span_processor(SimpleSpanProcessor(exporter))
         self.runtime.observer = OpenTelemetryObserver(provider.get_tracer('runtime-test'))
         run = self.runtime.create_run(self.request(), self.auth)
-        self.assertEqual(self.runtime.export_traces(), 1)
+        self.runtime.cancel_run(run['run_id'],self.auth)
+        self.assertEqual(self.runtime.export_traces(), 3)
         span = exporter.get_finished_spans()[0]
         self.assertEqual(span.attributes['run_id'], run['run_id'])
         self.assertEqual(span.attributes['trace_reference'], run['trace_reference'])
@@ -758,6 +760,10 @@ class RetryTests(RuntimeFixture):
     def test_confirmed_safe_failure_retries_within_budget(self):
         self.configure()
         run = self.runtime.create_run(self.request(), self.auth)
+        self.assertEqual(self.graph.advance(run['run_id'], self.auth)['status'], 'running')
+        with self.store.transaction(write=False) as db:
+            pending=self.runtime.load(db,run['run_id'],self.auth)
+        self.runtime.clock=lambda:pending['available_at']+.001
         self.assertEqual(self.graph.advance(run['run_id'], self.auth)['status'], 'completed')
         self.assertEqual(self.attempts, 2)
         events = self.runtime.events(run['run_id'], self.auth)['items']
@@ -765,6 +771,9 @@ class RetryTests(RuntimeFixture):
         observed = [event['details']['invocation_id'] for event in events if event['event_type'] == 'node.observed' and event['details']['node_id'] == 'classify']
         handoffs = [event['details'] for event in events if event['event_type'] == 'node.handoff' and event['details']['target_node_id'] == 'classify']
         self.assertEqual(len(set(observed)), 2)
+        terminal=[e for e in events if e['event_type'] in {'node.completed','node.failed'} and e['details'].get('node_id')=='classify']
+        self.assertEqual([e['event_type'] for e in terminal],['node.failed','node.completed'])
+        self.assertEqual([e['details']['invocation_id'] for e in terminal],observed)
         self.assertEqual([event['target_invocation_id'] for event in handoffs], observed)
         self.assertEqual(len({event['handoff_id'] for event in handoffs}), 2)
 
@@ -814,6 +823,11 @@ class RetryTests(RuntimeFixture):
     def test_retry_exhaustion_stops_with_stable_error(self):
         self.configure(always_fail=True)
         run = self.runtime.create_run(self.request(), self.auth)
+        for _ in range(2):
+            self.assertEqual(self.graph.advance(run['run_id'], self.auth)['status'],'running')
+            with self.store.transaction(write=False) as db:pending=self.runtime.load(db,run['run_id'],self.auth)
+            retry_time=pending['available_at']+.001
+            self.runtime.clock=lambda:retry_time
         self.assertEqual(self.graph.advance(run['run_id'], self.auth)['status'], 'failed')
         self.assertEqual(self.attempts, 3)
         self.assertIn('RETRY_EXHAUSTED', json.dumps(self.runtime.events(run['run_id'], self.auth)))
@@ -1009,5 +1023,10 @@ class FailureBranchTests(RuntimeFixture):
                 self.assertEqual(self.graph.advance(run['run_id'],self.auth)['status'],'completed')
                 with self.store.transaction() as db:
                     stored=self.runtime.load(db,run['run_id'],self.auth)
+                events=self.runtime.events(run['run_id'],self.auth,limit=500)['items']
+                terminal=[e['event_type'] for e in events if e['details'].get('node_id')=='classify' and e['event_type'] in {'node.completed','node.failed'}]
+                self.assertEqual(terminal,['node.failed'] if fail else ['node.completed'])
+                self.assertEqual(stored['node_states']['classify'],'failed' if fail else 'completed')
+                self.assertEqual(stored['outcome_evaluation']['achieved_outcome'],'partial' if fail else 'completed')
                 self.assertEqual(stored['node_states']['fallback'],'completed' if fail else 'skipped')
                 self.assertEqual(stored['node_states'][self.workflow['nodes'][-2]['node_id']],'skipped' if fail else 'completed')

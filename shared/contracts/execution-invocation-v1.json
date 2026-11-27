@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "execution-invocation-v1",
+  "title": "Runtime-owned invocation request and result; scoped task is the request input reference.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "workspace_id",
+        "run_id",
+        "step_id",
+        "invocation_id",
+        "parent_invocation_id",
+        "attempt",
+        "registered_id",
+        "registered_version",
+        "input_ref",
+        "input_digest",
+        "authority_context",
+        "limits",
+        "operation_id",
+        "source_lineage"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "execution-invocation-v1"
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "tool"
+          ]
+        },
+        "workspace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invocation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_invocation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "registered_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "registered_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "authority_context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subject_id",
+            "permissions",
+            "scopes"
+          ],
+          "properties": {
+            "subject_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object"
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_lineage": {
+          "type": "object"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "workspace_id",
+        "run_id",
+        "step_id",
+        "invocation_id",
+        "parent_invocation_id",
+        "attempt",
+        "operation_id",
+        "source_lineage",
+        "status",
+        "output_ref",
+        "output_digest",
+        "error"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "execution-invocation-v1"
+        },
+        "workspace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invocation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_invocation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_lineage": {
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "waiting"
+          ]
+        },
+        "output_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output_digest": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "retryable"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "retryable": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

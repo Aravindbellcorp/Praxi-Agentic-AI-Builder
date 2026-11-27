@@ -426,7 +426,7 @@ def metadata_catalog(catalog):
 
 def effective_content_schema(workflow,action):
     if action.get('capability_id') not in ('content.prepare','simpsons.assess'):return None
-    from runtime.crew import content_response_schema
+    from workflow_api.agent_models import content_response_schema
     node=next((n for n in workflow.get('nodes',[]) if n['node_id']==action['action_id']),{})
     agent=next((a for a in workflow.get('agents',[]) if a['agent_id']==node.get('agent_id')),None)
     if not agent:return None

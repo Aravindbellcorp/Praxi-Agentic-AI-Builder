@@ -44,6 +44,10 @@ def test_complete_fixture_investigation_and_provenance(investigation):
     assert any(n['type']=='parallel' for n in p['graph']['nodes'])
     run=execute(x,p)
     assert run['status']=='completed',run['node_errors']
+    contracts=list(run['execution_contracts'].values())
+    assert {c['request']['kind'] for c in contracts}=={'agent','tool'}
+    assert all(c['result']['status']=='completed' for c in contracts)
+    assert all(c['request']['workspace_id']==x.a['subject']['workspace_id'] for c in contracts)
     assert run['branches']=={'found':'true','has_inspection':'true'}
     report=run['outputs']['end']
     assert {r['fields']['_id'] for r in report['source_records']}=={'C123','J1','I1'}

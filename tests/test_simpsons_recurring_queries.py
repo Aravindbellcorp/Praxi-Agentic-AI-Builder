@@ -301,7 +301,10 @@ def test_real_router_paraphrase_excludes_public_synthesis_from_internal_scope():
     from workflow_api.simpsons_planning import internal_goal
     goal = 'Investigate engine complaints without a date restriction and synthesize findings with general public diesel-engine troubleshooting guidance.'
     assert internal_goal(goal) == 'Investigate engine complaints without a date restriction'
-    assert internal_goal('Investigate complaints and combine general internal evidence.') == 'Investigate complaints combine general internal evidence.'
+    internal=internal_goal('Investigate complaints and combine general internal evidence.')
+    assert internal == 'Investigate complaints. combine general internal evidence.'
+    assert 'complaints' in internal and 'general internal evidence' in internal
+    assert 'public' not in internal_goal(goal) and 'troubleshooting' not in internal_goal(goal)
 
 
 @pytest.mark.parametrize('position',['fields','group_by','filter','sort'])

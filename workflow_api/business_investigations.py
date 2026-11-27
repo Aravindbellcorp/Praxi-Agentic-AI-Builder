@@ -407,7 +407,7 @@ class BusinessInvestigations:
             return report,None,dict(coverage_retrieval_calls=len(p['ontology_context']['tasks']) if p.get('preflight') and not p.get('evidence_context') else 0)
         fail('Unsupported node implementation.')
 
-    def invoke_timed(self,auth,p,run,node):
+    def _invoke_control_timed(self,auth,p,run,node):
         started=time.monotonic()
         def active():
             self.authorize(auth, True)
@@ -427,6 +427,59 @@ class BusinessInvestigations:
         if time.monotonic()-started>node['constraints']['timeout_seconds']:
             fail('Node duration exceeded its declared bound.','INVESTIGATION_NODE_TIMEOUT',408)
         return result
+
+    def invoke_timed(self,auth,p,run,node):
+        if node['type'] not in {'agent','retrieval'}:
+            return self._invoke_control_timed(auth,p,run,node)
+        from runtime.executors import AgentExecutor, ToolExecutor, request
+        from runtime.execution_control import guarded_call
+        from runtime.operation_control import controlled_operation
+        from datetime import datetime
+        nid=node['id'];scope=identity(auth);iid=run['invocations'][nid]
+        cap=CATALOGUE.get(node['capability'])
+        def active():
+            self.authorize(auth,True)
+            self.check_plan(auth,p)
+            with self.store.transaction(write=False) as db:
+                current=self.row(db,'business_investigation_runs',scope,'run_id',run['run_id'])
+                lease=db.execute('SELECT lease_until FROM business_investigation_runs WHERE workspace=? AND owner=? AND run_id=?',(*scope,run['run_id'])).fetchone()
+            if current['status']!='running' or current['invocations'].get(nid)!=iid or lease[0]<=self.clock():
+                fail('The investigation was stopped or its invocation changed.','INVESTIGATION_CANCELED',409)
+        def perform():
+            service=getattr(self,'workflow_service',None)
+            if service is None:return self.invoke(auth,p,run,node)
+            created=datetime.fromisoformat(run['created_at'].replace('Z','+00:00')).timestamp()
+            return controlled_operation(service,auth,run['run_id'],lambda:self.invoke(auth,p,run,node),
+                active=active,resources=p,created_at=created)
+        call=lambda:guarded_call(active,perform,timeout=node['constraints']['timeout_seconds'],timeout_code='INVESTIGATION_NODE_TIMEOUT')
+        if cap is None or cap['kind']!=node['type'] or not cap['read_only']:
+            fail('Use a registered read-only investigation capability.','INVESTIGATION_CAPABILITY_DENIED',403)
+        inputs={b['name']:deepcopy(run['outputs'][b['source']]) for b in node['inputs']}
+        envelope=request(kind='agent' if node['type']=='agent' else 'tool',auth=auth,
+            run_id=run['run_id'],step_id=nid,invocation_id=iid,registered_id=cap['id'],
+            registered_version=p['catalogue_sha256'],inputs=inputs,limits=node['constraints'],
+            attempt=run['attempts'][nid],source_lineage={k:p[k] for k in ('version_id','knowledge_sha256','source_stamps')})
+        def persist(stage,document):
+            with self.store.transaction() as db:
+                current=self.row(db,'business_investigation_runs',scope,'run_id',run['run_id'],lock=True)
+                if current['status']!='running' or current['invocations'].get(nid)!=iid:
+                    if stage=='started':fail('Invocation ownership changed.','INVESTIGATION_CANCELED',409)
+                    return
+                entry=current.setdefault('execution_contracts',{}).setdefault(iid,{})
+                entry['request' if stage=='started' else 'result']=deepcopy(document)
+                self.event(current,'execution.'+stage,node_id=nid,invocation_id=iid,
+                    executor=envelope['kind'],operation_id=envelope['operation_id'],status=document.get('status','started'))
+                self.save(db,scope,current)
+        output_schema=deepcopy(cap['output_schema'])
+        # Domain validation adds qualified interpretation/coverage metadata after
+        # validating the registered structured model output.
+        if node['type']=='agent':
+            output_schema['additionalProperties']=True
+            output_schema['properties']['findings']['items']['additionalProperties']=True
+        executor=AgentExecutor if node['type']=='agent' else ToolExecutor
+        return executor.execute(envelope,inputs,call,authorize=active,
+            input_schema=cap['input_schema'],output_schema=output_schema,persist=persist,
+            select_output=lambda value:value[0])
 
     def execute(self,auth,run_id,body=None,resume=False):
         self._execute(auth,run_id,body,resume)

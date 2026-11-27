@@ -108,11 +108,11 @@ class InvestigationAgents:
             output=dict(summary='Offline evidence review; no model analysis was performed.',findings=[],missing_information=sorted({m.get('fact',m.get('reason','Unresolved evidence')) for m in context['missing']}))
             result=validate_analysis(output,context);result['mode']='offline';return result,dict(llm_calls=0,tokens=0,estimated_cost_usd=0)
         if mode!='crewai':fail('Unknown agent execution mode.')
-        from runtime.crew import CrewAdapter
+        from workflow_api.agent_models import CrewAdapter
         factory=self.factory();d=definition(capability,self.model_id)
         # Bind citations to the actual evidence packet, not plausible-looking
         # business identifiers, rule IDs or fields from another record.
-        from runtime.capability_composition import analysis_schema
+        from .composition_execution import analysis_schema
         d['output_schema']=analysis_schema(context)
         d['instructions']+=' Copy legal record_id/mapping_id pairs exactly from citation_catalog and the response schema. Business complaint IDs, evidence IDs, rule IDs, field paths and collection names are not citation identifiers. Discuss missing evidence and rule limitations as limitation findings with an empty references array; never invent a citation. Missing facts may also go in missing_information.'
         d['instructions']+=' Scope missing information to task_requirements. Do not require later-stage warranty, diagnosis, authorization or incorporation facts for a comparison/history task. Distinguish additional observations from actual contradictory statements; a newly mentioned defect is not automatically a discrepancy.'

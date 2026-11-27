@@ -455,6 +455,7 @@ def revise(service, run, workflow, proposal, reason, *, auth):
         previous_fingerprint=old['fingerprint'], completed_actions=sorted(completed)))
     a['revision'] = plan['revision']
     a['revisions'][-1]['prior_node_states']=deepcopy(run['node_states'])
+    run['frozen_inputs']={k:v for k,v in run.get('frozen_inputs', {}).items() if k in completed}
     run['node_states']={k:v for k,v in run['node_states'].items() if k in completed or k=='objective_received' or k.startswith('approve_') and k[8:] in completed}
     run.update(adaptive_workflow=revised, adaptive_workflow_digest=digest(revised), edge_states=states)
     return revised

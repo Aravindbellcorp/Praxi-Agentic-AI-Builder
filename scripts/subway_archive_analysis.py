@@ -6,8 +6,11 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import struct
+import sys
 import tarfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shared.operational_logging import configure_logging, logged_operation
 from bson import BSON, ObjectId
 
 EXCLUDE = {'tokens', 'clientsecrets', 'users', 'apilogs', 'auditlogs', 'mails', 'backuplogs'}
@@ -42,6 +45,7 @@ def records(path):
             yield head + body
 
 
+@logged_operation('file.archive_analysis')
 def analyze(archive, directory, limit=200):
     archive, directory = Path(archive).resolve(), Path(directory).resolve()
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -115,4 +119,5 @@ if __name__ == '__main__':
     parser.add_argument('--directory', type=Path, required=True)
     args = parser.parse_args()
     os.umask(0o077)
+    configure_logging()
     analyze(args.archive, args.directory)

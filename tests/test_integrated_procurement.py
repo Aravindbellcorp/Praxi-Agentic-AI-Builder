@@ -107,6 +107,10 @@ class IntegratedTests(unittest.TestCase):
             deadline=time.monotonic()+15
             while state['phase']=='DISCOVERING' and time.monotonic()<deadline:
                 state=self.advance()
+        # The parent only queues domain coordination. Drive its durable children
+        # to the first real review/terminal boundary before asserting safety.
+        if state['phase']=='INGESTING':
+            state=self.advance()
         return state
     def approve(self,state,decision='approved'):
         action=next(a for a in state['actions'].values() if a['state']=='paused_for_approval')

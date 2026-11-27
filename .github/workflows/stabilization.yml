@@ -1,0 +1,51 @@
+name: Stabilization release gates
+on:
+  pull_request:
+  push:
+    branches: [main, master, 'stabilization/**']
+permissions:
+  contents: read
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: stabilization
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      BUILDER_TEST_POSTGRES_DSN: postgresql://postgres:isolated-ci-only@localhost:5432/stabilization
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install constrained backend and test profiles
+        run: >-
+          python -m pip install -c requirements.lock.txt
+          -r requirements-runtime.txt -r requirements-google-connections.txt
+          -r requirements-data-sources.txt -r requirements-postgres.txt
+          pytest packaging
+      - name: Install locked frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Mandatory backend and PostgreSQL gates
+        run: python -m scripts.release_gate --postgres --evidence .local/ci-backend-gates
+      - name: Mandatory frontend gates
+        run: python -m scripts.frontend_release_gate --evidence .local/ci-frontend-gates
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stabilization-gate-evidence
+          path: |
+            .local/ci-backend-gates
+            .local/ci-frontend-gates

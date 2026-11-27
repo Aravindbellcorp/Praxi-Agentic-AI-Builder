@@ -26,7 +26,7 @@ from .search import SearchConnector
 from .sheets import SheetsRead, SheetsWrite, SheetsDiscover, normalized_write_workflow, normalized_write_targets, read_location
 from .transport import create_transport, PERMISSIONS
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('BUILDER_PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 STATE_ROOT = ROOT / '.local/connector-extension'
 PROVIDERS = {'google_sheets', 'google_calendar', 'gmail', 'brave_search'}
 CONFIG_KEYS = {'procurement_enabled', 'procurement_currency_precision', 'sheet_creation_enabled', 'enabled_providers', 'sheet_reads', 'sheet_writes', 'calendars', 'mail_account', 'mail_recipients', 'search_cost_per_call_usd'}
@@ -224,7 +224,7 @@ def create_extension_app(config, state_dir=None, transport=None, token_supplier=
         model_factory = OpenAIModelFactory(rates, tokenizers=tokenizers)
     agents = None
     if model_factory is not None:
-        from runtime.crew import CrewExecutor
+        from workflow_api.agent_models import CrewExecutor
         agents = CrewExecutor(adapter, model_factory)
     service.runtime_runner = GraphRunner(RuntimeService(service), agents=agents, connectors=connectors)
     def validate_configuration(workflow):

@@ -1,5 +1,10 @@
 # Whole-app test pack
 
+For the November foundation release, start with
+[Phase 1 frontend acceptance](foundation-phase1-frontend-acceptance.md), then
+complete the full manual pack below. The Phase 1 guide includes account isolation,
+frozen approvals, retry/effect checks, logs and isolated automated commands.
+
 The source-control inventory below predates the detailed graph enhancement.
 For the new hierarchy, business mappings and relationship qualifiers, also use
 [remaining-scope Phase 1 acceptance steps](../knowledge-graph-completion-phase1.md).

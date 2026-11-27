@@ -52,6 +52,8 @@ PERMISSIONS = {
 class WorkflowService:
     def __init__(self, store, planner=None, registry=None, registry_adapter=None, runtime_runner=None,
                  lifecycle_adapter=None, trigger_secrets=None, clock=time.time):
+        from .runtime_bindings import RuntimeBindings
+        self.runtime_hooks = RuntimeBindings()
         self.runtime_runner = runtime_runner
         self.store = store
         self.planner = planner or PlannerService()

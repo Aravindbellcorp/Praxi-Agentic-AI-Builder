@@ -73,7 +73,7 @@ class RuntimeService:
         document = self.store.get(db, workspace, workflow_id, version)
         if document is None:
             raise RuntimeFailure('WORKFLOW_NOT_FOUND', 'The workflow revision was not found.', 404)
-        from workflow_api.checked_execution import attested
+        attested = self.workflows.runtime_hooks.checked_execution__attested
         checked_run=document['status']=='validated' and attested(db,document,auth)
         if ((not checked_run and document['status'] not in {'approved', 'published'}) or
                 document['metadata'].get('validation_state') != 'validated' or
@@ -91,24 +91,24 @@ class RuntimeService:
             if ontology is None:raise RuntimeFailure('ONTOLOGY_UNAVAILABLE','Ontology service unavailable.',503)
             try:ontology.validate_selection(db,auth,selection)
             except Exception as exc:
-                from workflow_api.service import ApiFailure
+                ApiFailure = self.workflows.runtime_hooks.service__ApiFailure
                 if isinstance(exc,ApiFailure):raise RuntimeFailure(exc.code,str(exc),exc.status) from None
                 raise
-        from workflow_api.business_preparation import verify_workflow_pin
-        from workflow_api.service import ApiFailure
+        verify_workflow_pin = self.workflows.runtime_hooks.business_preparation__verify_workflow_pin
+        ApiFailure = self.workflows.runtime_hooks.service__ApiFailure
         try:
             verify_workflow_pin(db,auth,document)
-            from workflow_api.business_composition import verify_composition
+            verify_composition = self.workflows.runtime_hooks.business_composition__verify_composition
             verify_composition(db,auth,document)
         except ApiFailure as exc:raise RuntimeFailure(exc.code,str(exc),exc.status) from None
         self.workflows.validate_document(document)
         if document.get('metadata',{}).get('validation_report'):
-            from workflow_api.readiness import enforce
+            enforce = self.workflows.runtime_hooks.readiness__enforce
             try:enforce(self.workflows,document,auth,db)
             except ApiFailure as exc:raise RuntimeFailure(exc.code,str(exc),exc.status) from None
         reject_secrets(document)
         if checked_run:
-            from workflow_api.checked_execution import assignments
+            assignments = self.workflows.runtime_hooks.checked_execution__assignments
             grants=assignments(self,db,document,auth)
         else:grants = self.workflows.registry_adapter.execution_assignments(document, auth)
         actual = {(g['agent_id'], g['tool_id']) for g in grants}
@@ -142,7 +142,7 @@ class RuntimeService:
         approved, grants = self.revision(db, run['workflow_id'], run['workflow_version'], auth, run.get('release_bound', False))
         if digest(approved) != run['workflow_digest']:
             raise RuntimeFailure('REVISION_CHANGED', 'The approved revision changed after execution was queued.')
-        from workflow_api.workflow_adaptive import effective
+        effective = self.workflows.runtime_hooks.workflow_adaptive__effective
         workflow = effective(run, approved)
         if approved['status']=='validated':
             workflow=deepcopy(workflow)
@@ -175,7 +175,7 @@ class RuntimeService:
         with self.store.transaction() as db:
             # Authorize even retries; an idempotent result is not a fresh grant.
             if checked_digest is not None:
-                from workflow_api.checked_execution import attest
+                attest = self.workflows.runtime_hooks.checked_execution__attest
                 candidate=self.store.get(db,workspace,payload.get('workflow_id'),payload.get('workflow_version'))
                 attest(self,db,candidate,auth,checked_digest)
             workflow, _ = self.revision(db, payload.get('workflow_id'), payload.get('workflow_version'), auth, allow_superseded)
@@ -197,15 +197,16 @@ class RuntimeService:
             if controls:=getattr(self,'resource_controls',None):controls.admit(db,workspace)
             if validator := getattr(self, 'execution_validator', None):
                 validator(workflow, auth, db)
+            from shared.operational_logging import current_log_context
             run = dict(run_id='run_' + uuid4().hex, workflow_id=workflow['workflow_id'], workflow_version=workflow['version'],
-                       status='queued', approvals=[], timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
+                       status='queued', approvals=[], state_version=0, effect_identity_version=2, timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
                        inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
-                       created_at=self.clock(), correlation_id='corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
+                       created_at=self.clock(), correlation_id=current_log_context().get('correlation_id') or 'corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                        request_id=request['request_id'], release_bound=allow_superseded)
-            from workflow_api.execution_preferences import snapshot
+            snapshot = self.workflows.runtime_hooks.execution_preferences__snapshot
             run['execution_preferences'] = snapshot(db,auth,workflow)
             run['governance_policy'] = self.governance.read(db, workspace)
-            from workflow_api.workflow_adaptive import initialize
+            initialize = self.workflows.runtime_hooks.workflow_adaptive__initialize
             initialize(run, workflow)
             previous=db.execute("SELECT document FROM runtime_runs WHERE workspace=? AND subject=? AND workflow_id=? AND version=? AND json_extract(document,'$.status') IN ('failed','blocked') ORDER BY rowid DESC LIMIT 1",(workspace,subject,workflow['workflow_id'],workflow['version'])).fetchone()
             if previous:
@@ -232,11 +233,29 @@ class RuntimeService:
 
     def expire_runs(self):
         """Expire queued, active and approval-waiting work, including live leases."""
-        with self.store.transaction() as db:
+        expired = []
+        # Most polling ticks have no expiration to commit. Inspect them without
+        # monopolizing SQLite's only writer, then recheck each candidate fresh.
+        with self.store.transaction(write=False) as db:
             rows = db.execute("SELECT document FROM runtime_runs WHERE json_extract(document,'$.status') IN ('queued','running','paused_for_approval')").fetchall()
             for row in rows:
                 run = json.loads(row[0])
                 workflow = self.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version'])
+                if not workflow:
+                    continue
+                try:
+                    self.check_deadlines(run, workflow)
+                except RuntimeFailure:
+                    expired.append((run['workspace_id'], run['run_id']))
+        for workspace, run_id in expired:
+            with self.store.transaction() as db:
+                row = db.execute('SELECT document FROM runtime_runs WHERE workspace=? AND run_id=?' + (' FOR UPDATE' if getattr(db,'write',False) else ''), (workspace, run_id)).fetchone()
+                if row is None:
+                    continue
+                run = json.loads(row[0])
+                if run['status'] not in {'queued','running','paused_for_approval'}:
+                    continue
+                workflow = self.store.get(db, workspace, run['workflow_id'], run['workflow_version'])
                 if not workflow:
                     continue
                 try:
@@ -281,7 +300,7 @@ class RuntimeService:
                 self.event(db, current, 'runtime.denied', dict(error_code='OPERATION_NOT_AUTHORIZED'))
                 self.transition(db, current, 'blocked')
 
-    def invoke_guarded(self, run_id, auth, worker, invoke, *, agent=None, kind='model', adapter=None, reference=None, claim_token=None, tool_node=None, effect_schema=None):
+    def invoke_guarded(self, run_id, auth, worker, invoke, *, agent=None, kind='model', adapter=None, reference=None, claim_token=None, tool_node=None, effect_schema=None, invocation_inputs=None, invocation_schema=None, result_schema=None, invocation_step=None, invocation_id=None, parent_invocation_id=None):
         from .execution_control import guarded_call, model_limits_required, policy_resolver, retry_reserver
         def check():
             current_auth = auth
@@ -293,8 +312,11 @@ class RuntimeService:
                 run = self.load(db, run_id, current_auth, 'workflow.execute')
                 owns = (run['status'] in {'queued', 'running'} and run.get('adaptive', {}).get('claim', {}).get('token') == claim_token) if claim_token else self.owns_execution(run, worker)
                 if not owns:
+                    import logging
+                    from shared.operational_logging import log_event
+                    log_event(logging.getLogger(__name__),'execution.ownership.rejected',level=logging.WARNING,status='fenced',run_id=run_id,workspace_id=run['workspace_id'],correlation_id=run['correlation_id'],error_code='EXECUTION_STOPPED')
                     raise RuntimeFailure('EXECUTION_STOPPED', 'Execution was stopped or its lease changed.')
-                workflow, _ = self.execution_revision(db, run, current_auth)
+                workflow, current_grants = self.execution_revision(db, run, current_auth)
                 self.check_deadlines(run, workflow, agent)
                 self.governance.check_run(db, run, workflow)
                 if tool_node is not None:
@@ -312,7 +334,32 @@ class RuntimeService:
             timeout = min(timeout, getattr(adapter, 'timeout', float('inf')))
         cancel_method = getattr(adapter, 'cancel_invocation', None)
         cancel = (lambda: cancel_method(reference)) if callable(cancel_method) else None
-        original_invoke = invoke
+        unvalidated_invoke = invoke
+        def revalidate_dispatch():
+            if kind != 'tool':return
+            current_auth = auth
+            if authenticate := getattr(self, 'authenticate_current', None):
+                current_auth = authenticate(auth['subject']['workspace_id'], auth['subject']['subject_id'])
+            if current_auth is None or current_auth.get('subject') != auth['subject']:
+                raise RuntimeFailure('OPERATION_NOT_AUTHORIZED', 'Execution authority was revoked.', 403)
+            with self.store.transaction(write=False) as db:
+                saved=self.load(db,run_id,current_auth,'workflow.execute')
+                reviewed,grants=self.execution_revision(db,saved,current_auth)
+                runner=getattr(self,'tool_runner',None)
+                if runner is None:raise RuntimeFailure('CONNECTOR_NOT_CONFIGURED','The common tool executor is unavailable.',503)
+                runner.prepare_tool(saved,reviewed,grants,tool_node,current_auth)
+        def original_invoke():
+            revalidate_dispatch()
+            import logging
+            from shared.operational_logging import log_event
+            log_event(logging.getLogger(__name__), 'execution.provider.dispatch', status='running', component=kind)
+            return unvalidated_invoke()
+        invoke = original_invoke
+        from .graph import GraphRunner
+        def current_grants_for_contract():
+            with self.store.transaction(write=False) as db:
+                current = self.load(db, run_id, auth, 'workflow.execute')
+                return self.execution_revision(db,current,auth)[1]
         action_key = None
         def receipt_output(row, *, same_invocation=False):
             # The journal is authoritative only for this exact invocation and schema.
@@ -331,22 +378,31 @@ class RuntimeService:
         if kind == 'tool' and getattr(adapter, 'external_write', False):
             from .graph import GraphRunner
             params = GraphRunner.params(tool_node, run, workflow, now=self.clock())
-            action_key = digest(dict(tool_id=tool_node['tool_id'], params=params, workflow_digest=run['workflow_digest']))
+            payload_digest = digest(params)
+            legacy_key = digest(dict(tool_id=tool_node['tool_id'], params=params, workflow_digest=run['workflow_digest']))
+            action_key = (digest(dict(run_id=run_id, step_id=tool_node['node_id'], tool_id=tool_node['tool_id'],
+                                      workflow_digest=run['workflow_digest']))
+                          if run.get('effect_identity_version') == 2 else legacy_key)
             def invoke():
                 check()
                 with self.store.transaction() as db:
                     row = db.execute('SELECT state,reference,document FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?', (run['workspace_id'], run_id, action_key)).fetchone()
                     if row:
+                        saved = json.loads(row[2])
+                        if saved.get('payload_digest', payload_digest if run.get('effect_identity_version') != 2 else None) != payload_digest:
+                            raise RuntimeFailure('INVOCATION_PAYLOAD_CONFLICT', 'Operation identity has a different authorized input.')
+                        if run.get('effect_identity_version') != 2 and row[1] != reference:
+                            raise RuntimeFailure('ACTION_OUTCOME_UNKNOWN', 'Legacy effect belongs to a different step; reconcile before continuing.')
                         if row[0] == 'completed':
                             return receipt_output(row)
                         raise RuntimeFailure('ACTION_OUTCOME_UNKNOWN', 'This exact action was already submitted. Reconcile its provider outcome before retrying.')
-                    db.execute('INSERT INTO runtime_action_effects VALUES (?,?,?,?,?,?)', (run['workspace_id'], run_id, action_key, 'submitted', reference, '{}'))
+                    db.execute('INSERT INTO runtime_action_effects VALUES (?,?,?,?,?,?)', (run['workspace_id'], run_id, action_key, 'submitted', reference, json.dumps(dict(payload_digest=payload_digest, operation_id=action_key))))
                 output = original_invoke()
                 if effect_schema is None or list(Draft202012Validator(effect_schema).iter_errors(output)):
                     raise RuntimeFailure('ACTION_EFFECT_UNVERIFIED', 'The submitted action did not return a valid receipt.')
                 reject_secrets(output)
                 with self.store.transaction() as db:
-                    db.execute('UPDATE runtime_action_effects SET state=?,document=? WHERE workspace=? AND run_id=? AND action_key=? AND reference=?', ('completed', json.dumps(dict(output=output, output_sha256=digest(output))), run['workspace_id'], run_id, action_key, reference))
+                    db.execute('UPDATE runtime_action_effects SET state=?,document=? WHERE workspace=? AND run_id=? AND action_key=? AND reference=?', ('completed', json.dumps(dict(output=output, output_sha256=digest(output), payload_digest=payload_digest, operation_id=action_key)), run['workspace_id'], run_id, action_key, reference))
                     stored = json.loads(db.execute('SELECT document FROM runtime_runs WHERE workspace=? AND run_id=?', (run['workspace_id'], run_id)).fetchone()[0])
                     stored['uncertain_effects'] = [item for item in stored.get('uncertain_effects', []) if item.get('effect_reference') != reference]
                     self.event(db, stored, 'action.receipt_recorded', dict(effect_reference=reference, action_key=action_key, outcome='confirmed'))
@@ -369,7 +425,75 @@ class RuntimeService:
         policy_marker = policy_resolver.set(lambda: self.governance.effective(run))
         marker = model_limits_required.set('max_tokens' in self.governance.effective(run)['limits'])
         try:
-            return guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper() + '_TIMEOUT', cancel=cancel)
+            import logging
+            from shared.operational_logging import operation
+            with operation(logging.getLogger(__name__), kind + '.invocation',
+                           run_id=run_id, workspace_id=run['workspace_id'], request_id=run.get('request_id'),
+                           correlation_id=run['correlation_id'], step_id=(tool_node or {}).get('node_id', run.get('current_node_id')),
+                           invocation_id=run.get('node_invocations', {}).get((tool_node or {}).get('node_id', run.get('current_node_id')), reference), operation_id=action_key,
+                           payload_digest=digest(params) if kind == 'tool' and action_key else None,
+                           attempt=run.get('retry_attempts', {}).get((tool_node or {}).get('node_id', run.get('current_node_id')), 0) + 1):
+                if kind not in {'model', 'tool'}:
+                    return guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper() + '_TIMEOUT', cancel=cancel)
+                from .executors import AgentExecutor, ToolExecutor, request
+                step = invocation_step or (tool_node or {}).get('node_id') or run.get('current_node_id') or 'reasoning'
+                iid = invocation_id or run.get('node_invocations', {}).get(step) or reference or 'invoke_'+uuid4().hex
+                if iid in run.get('execution_contracts', {}):
+                    parent_invocation_id = parent_invocation_id or iid
+                    iid = 'invoke_'+uuid4().hex
+                inputs = invocation_inputs if invocation_inputs is not None else (GraphRunner.params(tool_node, run, workflow, now=self.clock()) if kind == 'tool' else {})
+                if kind == 'tool':
+                    grant = next((g for g in current_grants_for_contract() if g['tool_id']==tool_node['tool_id'] and (not tool_node.get('agent_id') or g['agent_id']==tool_node['agent_id'])), None)
+                    if grant is None:raise RuntimeFailure('TOOL_ISOLATION_DENIED', 'A current exact tool grant is required.', 403)
+                    identity, version = grant['tool_id'], grant['tool_version']
+                    expected_input, expected_output = grant['input_schema'], grant['output_schema']
+                else:
+                    identity = agent['agent_id'] if agent else 'workflow_evaluator'
+                    version = digest(agent) if agent else run['workflow_digest']
+                    expected_input = invocation_schema or (agent['input_schema'] if agent and invocation_inputs is not None else {'type':'object'})
+                    expected_output = result_schema or (agent['output_schema'] if agent else {'type':'object'})
+                envelope = request(kind='tool' if kind=='tool' else 'agent', auth=auth,
+                    run_id=run_id, step_id=step, invocation_id=iid, registered_id=identity,
+                    registered_version=version, inputs=inputs,
+                    limits={'timeout_seconds':timeout, 'governance':self.governance.effective(run)['limits'], **({'agent':agent['limits']} if agent else {})},
+                    attempt=run.get('retry_attempts', {}).get(step,0)+1,
+                    parent_invocation_id=parent_invocation_id or run.get('invocation_parents', {}).get(step),
+                    operation_id=action_key or digest([run_id,step,identity,run['workflow_digest']]),
+                    source_lineage={k:workflow['metadata'][k] for k in ('ontology_selection_id','account_graph_pin','client_package_pin','knowledge_pin','subway_dataset_contract','source_contract') if k in workflow.get('metadata',{})})
+                upstream = {edge['source']:run.get('node_invocations',{}).get(edge['source'])
+                            for edge in workflow['edges'] if edge['target']==step
+                            and run.get('edge_states',{}).get(edge['edge_id'])=='selected'}
+                envelope['source_lineage']['upstream_invocations'] = upstream
+                envelope['source_lineage']['external_write'] = bool(getattr(adapter,'external_write',False)) if kind=='tool' else False
+                if not envelope['parent_invocation_id'] and len(upstream)==1:
+                    envelope['parent_invocation_id'] = next(iter(upstream.values()))
+                def persist(stage, document):
+                    with self.store.transaction() as db:
+                        saved = self.load(db,run_id,auth,'workflow.execute')
+                        if claim_token:
+                            owned = saved.get('adaptive',{}).get('claim',{}).get('token')==claim_token and saved['status'] in {'queued','running'}
+                        else:owned = self.owns_execution(saved,worker)
+                        if not owned:
+                            if stage=='started':raise RuntimeFailure('EXECUTION_STOPPED','Invocation ownership changed.')
+                            return
+                        entry = saved.setdefault('execution_contracts',{}).setdefault(iid,{})
+                        entry['request' if stage=='started' else 'result'] = deepcopy(document)
+                        if stage=='started':entry['started_at']=self.clock()
+                        else:entry['ended_at']=self.clock()
+                        self.event(db,saved,'execution.'+stage,dict(step_id=step,invocation_id=iid,
+                            parent_invocation_id=envelope['parent_invocation_id'],attempt=envelope['attempt'],
+                            operation_id=envelope['operation_id'],executor=envelope['kind'],
+                            status=document.get('status','started'),input_digest=envelope['input_digest'],
+                            input_ref=envelope['input_ref'],output_ref=document.get('output_ref'),
+                            error_code=(document.get('error') or {}).get('code'),
+                            started_at=entry['started_at'],ended_at=entry.get('ended_at'),
+                            duration_ms=(document.get('source_lineage',{}).get('execution_timing') or {}).get('duration_ms'),
+                            upstream_invocations=upstream))
+                        self.save(db,saved)
+                executor = ToolExecutor if kind=='tool' else AgentExecutor
+                return executor.execute(envelope,inputs,
+                    lambda: guarded_call(check, invoke, timeout=timeout, timeout_code=kind.upper()+'_TIMEOUT', cancel=cancel),
+                    authorize=check,input_schema=expected_input,output_schema=expected_output,persist=persist)
         except RuntimeFailure as error:
             if error.code == 'TOOL_TIMEOUT' and action_key is not None:
                 with self.store.transaction(write=False) as db:
@@ -389,7 +513,7 @@ class RuntimeService:
                 from .graph import GraphRunner
                 job=adapter.pending_job(GraphRunner.params(tool_node,run,workflow,now=self.clock()),reference)
                 if job is not None:
-                    from workflow_api.workflow_queries import QueryPending
+                    QueryPending = self.workflows.runtime_hooks.workflow_queries__QueryPending
                     raise QueryPending(job) from error
             if error.code == 'OPERATION_NOT_AUTHORIZED':
                 self._record_revoked_invocation(run_id, auth, worker, claim_token)
@@ -443,11 +567,26 @@ class RuntimeService:
     def event(self, db, run, event_type, details):
         # Details are application-created metadata, never provider/input content.
         reject_secrets(details)
+        invocation_id = details.get('invocation_id')
+        if event_type in {'node.completed', 'node.failed'} and invocation_id:
+            outcomes = run.setdefault('invocation_outcomes', {})
+            if invocation_id in outcomes:
+                raise RuntimeFailure('INVALID_INVOCATION_TRANSITION', 'This invocation already has a terminal outcome.')
+            outcomes[invocation_id] = 'failed' if event_type == 'node.failed' else 'completed'
         event = dict(event_id='evt_' + uuid4().hex, run_id=run['run_id'], workflow_id=run['workflow_id'],
                      workflow_version=run['workflow_version'], timestamp=datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
                      source='runtime', event_type=event_type, details={**details, 'correlation_id': run['correlation_id'], 'trace_reference': run['trace_reference'], 'workspace_id': run['workspace_id'], 'actor_id': details.get('actor_id', run['subject_id'])})
         Draft202012Validator(schema('run_status')['properties']['run_event']).validate(event)
         db.execute('INSERT INTO runtime_events(workspace, run_id, document) VALUES (?, ?, ?)', (run['workspace_id'], run['run_id'], json.dumps(event)))
+        import logging
+        from shared.operational_logging import log_event
+        log_event(logging.getLogger(__name__), event_type, status='pending_commit',
+                  run_id=run['run_id'], workspace_id=run['workspace_id'], request_id=run.get('request_id'),
+                  correlation_id=run['correlation_id'], step_id=details.get('node_id') or details.get('step_id'),
+                  invocation_id=details.get('invocation_id'), attempt=details.get('attempt'),
+                  parent_invocation_id=details.get('parent_invocation_id'),duration_ms=details.get('duration_ms'),
+                  error_code=details.get('error_code'), operation_id=details.get('operation_id') or details.get('action_key'),
+                  state_version=run.get('state_version', 0))
 
     def transition(self, db, run, target):
         if target not in TRANSITIONS[run['status']]:
@@ -467,13 +606,21 @@ class RuntimeService:
             workflow = self.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
             run['outcome_evaluation'] = evaluate_run(run, workflow, self.clock())
             if graph:=getattr(self.workflows,'account_graph',None):graph.record_execution(db,run,workflow)
-        self.event(db, run, 'run.' + target, {'status': target})
+        self.event(db, run, 'run.' + target, {'status': target, **({'started_at':run['created_at'],'ended_at':run['finished_at'],
+            'duration_ms':max(0,(run['finished_at']-run['created_at'])*1000),'error_code':run.get('error_code')} if 'finished_at' in run and target in {'completed','failed','blocked','cancelled','rejected'} else {})})
         self.save(db, run)
 
     @staticmethod
     def save(db, run):
         reject_secrets(run)
-        db.execute('UPDATE runtime_runs SET document=? WHERE run_id=? AND workspace=?', (json.dumps(run), run['run_id'], run['workspace_id']))
+        version = run.get('state_version', 0)
+        candidate = {**run, 'state_version': version + 1}
+        changed = db.execute(
+            "UPDATE runtime_runs SET document=? WHERE run_id=? AND workspace=? AND COALESCE(CAST(json_extract(document,'$.state_version') AS BIGINT),0)=?",
+            (json.dumps(candidate), run['run_id'], run['workspace_id'], version))
+        if changed.rowcount != 1:
+            raise RuntimeFailure('STALE_RUN_STATE', 'Run state changed; reload before updating.', 409)
+        run['state_version'] = version + 1
 
     def get_run(self, run_id, auth):
         with self.store.transaction(write=False) as db:
@@ -519,9 +666,31 @@ class RuntimeService:
         for sequence, document in rows:
             try:
                 self.observer.export(json.loads(document))
-            except Exception:
+            except Exception as error:
+                self.telemetry_health=dict(state='degraded',last_success=getattr(self,'telemetry_health',{}).get('last_success'),
+                    last_error='TELEMETRY_EXPORT_FAILED',exception_type=type(error).__name__,delivery='unconfirmed')
+                import logging
+                from shared.operational_logging import log_event
+                log_event(logging.getLogger(__name__),'telemetry.export.failed',level=logging.WARNING,status='degraded',error_code='TELEMETRY_EXPORT_FAILED',exception_type=type(error).__name__)
                 break
             with self.store.transaction() as db:
                 db.execute('INSERT OR IGNORE INTO runtime_trace_exports VALUES (?, ?)', (observer_id, sequence))
             exported += 1
+        if exported:
+            self.telemetry_health=dict(state='ready',last_success=self.clock(),last_error=None,delivery='adapter_acknowledged')
         return exported
+
+    def diagnostics(self, auth):
+        """Workspace counts only; identifiers belong in authorized logs/traces."""
+        self.authorize(auth,'runs.view',{'admin'})
+        workspace=auth['subject']['workspace_id']
+        with self.store.transaction(write=False) as db:
+            counts={state:count for state,count in db.execute("SELECT json_extract(document,'$.status'),COUNT(*) FROM runtime_runs WHERE workspace=? GROUP BY json_extract(document,'$.status')",(workspace,)).fetchall()}
+            stale=db.execute("SELECT COUNT(*) FROM runtime_runs WHERE workspace=? AND json_extract(document,'$.status')='running' AND COALESCE(CAST(json_extract(document,'$.lease_until') AS DOUBLE PRECISION),0)<=?",(workspace,self.clock())).fetchone()[0]
+            effects=db.execute("SELECT COUNT(*) FROM runtime_action_effects WHERE workspace=? AND state!='completed'",(workspace,)).fetchone()[0]
+            pending=db.execute("SELECT COUNT(*) FROM runtime_events WHERE workspace=? AND sequence NOT IN (SELECT sequence FROM runtime_trace_exports WHERE observer='default')",(workspace,)).fetchone()[0]
+            retries=db.execute("SELECT COUNT(*) FROM runtime_events WHERE workspace=? AND json_extract(document,'$.event_type')='node.retry'",(workspace,)).fetchone()[0]
+        observer_health=self.observer.diagnostics() if callable(getattr(self.observer,'diagnostics',None)) else {}
+        return dict(run_counts=counts,stale_leases=stale,unconfirmed_effects=effects,retry_events=retries,
+            persistence_engine='postgresql' if self.store.database is not None else 'sqlite',
+            telemetry=dict(getattr(self,'telemetry_health',{}),pending_durable_events=pending,**observer_health))

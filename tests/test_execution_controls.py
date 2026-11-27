@@ -62,7 +62,7 @@ def test_cancel_requires_owner_or_admin_and_tenant(context):
     assert context.runtime.cancel_run(run['run_id'], context.auth)['status'] == 'cancelled'
 
 
-def test_model_timeout_stops_execution_without_waiting_for_adapter(context):
+def test_model_timeout_defers_safe_retry_without_waiting_for_adapter(context):
     body = context.runtime.governance.get(context.auth)
     context.auth['permissions'].append('workflow.edit')
     context.auth['scopes'].append('workspace:write')
@@ -78,10 +78,14 @@ def test_model_timeout_stops_execution_without_waiting_for_adapter(context):
         before = time.monotonic()
         result = context.graph.advance(run['run_id'], context.auth)
         assert time.monotonic() - before < 3
-        assert result['status'] == 'blocked'
+        assert result['status'] == 'running'
         with context.store.transaction(write=False) as db:
             saved = context.runtime.load(db, run['run_id'], context.auth)
-        assert saved['error_code'] == 'MODEL_TIMEOUT'
+        assert saved['available_at'] > context.runtime.clock()
+        assert saved['lease_until'] == 0
+        assert saved['retry_attempts']['classify'] == 1
+        assert any(e['event_type']=='node.failed' and e['details'].get('error_code')=='MODEL_TIMEOUT'
+                   for e in context.runtime.events(run['run_id'],context.auth)['items'])
     finally:
         release.set()
 
@@ -339,7 +343,7 @@ def test_worker_blocks_revoked_identity_without_reconstructing_grants(context):
     assert context.attempts == 0
 
 
-def test_identical_external_action_on_another_node_reuses_durable_receipt(tool_context):
+def test_identical_external_actions_on_distinct_nodes_have_distinct_receipts(tool_context):
     c = tool_context
     c.workflow['agents'][0]['approval_requirements'] = []
     c.workflows.registry_adapter.agents[c.workflow['agents'][0]['agent_id']]['definition']['approval_requirements'] = []
@@ -359,9 +363,10 @@ def test_identical_external_action_on_another_node_reuses_durable_receipt(tool_c
     assert len(c.invocations) == 1
     c.graph.decide(c.decision(second, 'approved'), c.approver())
     assert c.graph.advance(run_id, c.auth)['status'] == 'completed'
-    assert len(c.invocations) == 1
+    assert len(c.invocations) == 2
+    assert len(set(c.invocations)) == 2
     with c.store.transaction(write=False) as db:
-        assert db.execute("SELECT COUNT(*) FROM runtime_action_effects WHERE state='completed'").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM runtime_action_effects WHERE state='completed'").fetchone()[0] == 2
 
 
 @pytest.fixture

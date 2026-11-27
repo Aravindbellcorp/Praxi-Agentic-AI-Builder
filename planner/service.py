@@ -1,6 +1,7 @@
 """Public planner request boundary."""
 
 from __future__ import annotations
+from shared.operational_logging import logged_operation
 
 from copy import deepcopy
 import hashlib
@@ -20,6 +21,7 @@ class PlannerService:
         self.provider = provider or OpenAIStructuredOutputProvider()
         self.idempotency = idempotency or IdempotencyStore()
 
+    @logged_operation('planning.workflow')
     def plan(self, request: dict[str, Any], context_resolver=None) -> dict[str, Any]:
         request_id = str(request.get("request_id") or f"req_{uuid.uuid4().hex}")
         try:

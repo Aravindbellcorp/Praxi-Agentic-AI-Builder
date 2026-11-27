@@ -145,7 +145,7 @@ class RegistryService:
 
     @staticmethod
     def _restricted_tools():
-        from runtime.execution_control import policy_resolver
+        from shared.execution_context import policy_resolver
         resolve = policy_resolver.get()
         return set(resolve().get('restricted_tools', [])) if resolve is not None else set()
 

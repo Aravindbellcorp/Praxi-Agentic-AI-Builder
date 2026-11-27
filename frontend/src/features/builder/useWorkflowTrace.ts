@@ -60,8 +60,13 @@ export function useWorkflowTrace(workflowId: string, enabled = true) {
       if (type === "approval.rejected") states[id] = "rejected";
       if (type === "approval.timed_out") states[id] = "failed";
     }
+    if (current?.run && ["cancelled","failed","blocked","rejected","completed"].includes(current.run.status)) {
+      for (const id of Object.keys(states)) {
+        if (states[id] === "running") states[id] = current.run.status === "completed" ? "blocked" : current.run.status === "cancelled" ? "cancelled" : "failed";
+      }
+    }
     return states;
-  }, [events]);
+  }, [events, current?.run]);
   const activeEdges = useMemo(() => new Set(events.flatMap((event) => Array.isArray(event.details?.["selected_edges"]) ? event.details["selected_edges"].filter((id): id is string => typeof id === "string") : [])), [events]);
   return { available, runs, runId, selectRun: setSelection, acceptRun: (run: RunRecord) => { if (run.workflow_id !== workflowId) return; setRuns(current => [run, ...current.filter(item => item.run_id !== run.run_id)]); setSelection(run.run_id); setHistoryPage(undefined); setAttempt(value => value + 1); }, run: current?.run ?? null, revision: current?.revision ?? null, events, runState, activeEdges, error:error??feed.error, loading:feed.loading, hasMoreRuns:!!cursor, loadMoreRuns:()=>setHistoryPage(cursor??undefined), hasMoreEvents:feed.hasMore, loadMoreEvents:feed.refresh, retry: () => setAttempt(n => n + 1) };
 }

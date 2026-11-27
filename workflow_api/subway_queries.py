@@ -3,6 +3,7 @@
 No SQL/Mongo source text, hidden model calls, writes or sample-based aggregates.
 Read results are bounded; predicates and aggregates examine the complete source.
 """
+from shared.operational_logging import logged_operation
 from copy import deepcopy
 from datetime import date,datetime,timezone
 from decimal import Decimal,localcontext
@@ -187,6 +188,7 @@ class SubwayQueries:
   self.collection_scope={(c['role'],c['collection']) for c in self.version['dump_grounding']['correspondence']}
   from .subway_onboarding import build_package
   self.binding_stamps={b['connection_id']:(b['metadata_revision'],b['generation']) for b in build_package(self.version,4)['resource_bindings'].values()}
+ @logged_operation('source.resolve')
  def for_objective(self,auth,objective,resolution=None):
   from .subway_dataset_lifecycle import resolve
   queries,pin=resolve(getattr(self,'real',self),auth,objective,resolution)
@@ -195,6 +197,10 @@ class SubwayQueries:
    from copy import copy
    queries=copy(queries)
   queries.source_resolution=pin
+  import logging
+  from shared.operational_logging import log_event
+  log_event(logging.getLogger(__name__),'source.resolved',status='completed',workspace_id=auth['subject']['workspace_id'],
+            output_ref=pin.get('dataset',{}).get('dataset_id'),payload_digest=hashlib.sha256(canonical(pin).encode()).hexdigest())
   return queries
  def for_workflow(self,workflow,auth):
   from .subway_demonstration import from_workflow
@@ -341,6 +347,7 @@ class SubwayQueries:
   if auth.get('subject')!=SCOPE:fail('Query is outside the Subway client.','SUBWAY_QUERY_DENIED',403)
   self.sources.authorize(auth)
   if 'workflow.execute' not in auth.get('permissions',[]):fail('Current execution permission required.','SUBWAY_QUERY_DENIED',403)
+ @logged_operation('source.selection')
  def selection(self,auth,value):
   """Canonical metadata ownership closure, not a query or an execution grant."""
   if list(Draft202012Validator(SELECTION).iter_errors(value)):fail('Use a bounded metadata selection.','SUBWAY_SELECTION_INVALID')

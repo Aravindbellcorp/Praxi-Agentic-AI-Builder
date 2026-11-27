@@ -15,7 +15,12 @@ def checked(service,request,auth):
     with service.store.transaction(write=False) as db:
         document=service.store.get(db,auth['subject']['workspace_id'],ref['workflow_id'],ref['workflow_version'])
     if not document:raise ApiFailure('WORKFLOW_NOT_FOUND','The workflow revision was not found.',404)
-    if document['status']=='draft':
+    saved_report=document.get('metadata',{}).get('validation_report',{})
+    # A failed setup check is not a permanent validation decision. A later
+    # explicit Run may check a repaired configuration through the full normal
+    # validator, including semantic review. Approved revisions stay unchanged.
+    if (document['status']=='draft' or
+            (document['status']=='validated' and saved_report.get('ready') is False)):
         response=service.handle(child(request,'validate_workflow',ref,'_checks'),auth)
         if response['status']>=400:
             error=response['data']['error'];raise ApiFailure(error['error_code'],error['message'],response['status'],field=error.get('field'),details=error.get('details'))

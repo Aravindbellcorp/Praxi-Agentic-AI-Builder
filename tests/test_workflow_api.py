@@ -402,7 +402,7 @@ class WorkflowApiTests(unittest.TestCase):
         managing['roles'] = ['admin']
         managing['permissions'].append('tools.manage')
         adapter.service.register_tool(config['tools'][0]['definition'], managing, 'cred_local_sheets')
-        self.assertIn('STALE_ASSIGNMENT', adapter.review(self.workflow, auth)['reason_codes'])
+        self.assertIn('TOOL_UNAVAILABLE', adapter.review(self.workflow, auth)['reason_codes'])
 
     def test_registry_config_rejects_client_like_authority_secrets_and_external_paths(self):
         config = self.registry_configuration()

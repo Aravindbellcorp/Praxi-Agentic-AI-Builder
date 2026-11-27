@@ -30,7 +30,9 @@ ROLE_PERMISSIONS = {
 
 def create_app(service=None, dev_auth=None, roles=None, database=None, planning_available=None, registry_config=None,
                runtime_enabled=None, lifecycle_adapter=None, trigger_secrets=None, start_workers=True,
-               ui_origins=None, environment_name=None, planner_timeout_seconds=180, planning_worker_enabled=True, google_oauth_config=None):
+               ui_origins=None, environment_name=None, planner_timeout_seconds=180, planning_worker_enabled=True, google_oauth_config=None, logging_env=None):
+    from shared.operational_logging import configure_logging
+    configure_logging(logging_env)
     enabled = dev_auth if dev_auth is not None else os.getenv('BUILDER_DEV_AUTH') == '1'
     mode = deployment_mode(environment_name or os.getenv('BUILDER_ENVIRONMENT', 'development'))
     allowed_origins = origins(ui_origins if ui_origins is not None else os.getenv('BUILDER_UI_ORIGINS'))
@@ -147,6 +149,14 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
         candidate_correlation = request.headers.get('x-correlation-id', reference)
         correlation = candidate_correlation if re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', candidate_correlation) else reference
         correlation_token = request_correlation.set(correlation)
+        import logging
+        import time
+        from shared.operational_logging import log_context, log_event
+        log_scope = log_context(request_id=reference, correlation_id=correlation, workspace_id=auth['subject']['workspace_id'])
+        log_scope.__enter__()
+        started = time.monotonic()
+        logger = logging.getLogger(__name__)
+        log_event(logger, 'api.request.started', status='running', method=request.method)
         try:
             google_callback = request.method == 'GET' and request.url.path == '/integrations/google/callback'
             if google_callback:
@@ -187,10 +197,23 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
                 response.headers['X-Builder-Client'] = isolation.client
             response.headers['X-Request-ID'] = reference
             response.headers['X-Correlation-ID'] = correlation
+            log_event(logger, 'api.request.completed', status='failed' if response.status_code >= 400 else 'completed', http_status=response.status_code, duration_ms=round((time.monotonic()-started)*1000, 3))
             return response
+        except Exception as exc:
+            log_event(logger, 'api.request.failed', level=logging.ERROR, status='failed', exception_type=type(exc).__name__, error_code='API_REQUEST_FAILED', duration_ms=round((time.monotonic()-started)*1000, 3))
+            raise
         finally:
+            log_scope.__exit__(None, None, None)
             request_reference.reset(reference_token)
             request_correlation.reset(correlation_token)
+
+    @app.get('/execution-adapters')
+    def execution_adapters():
+        from runtime.executors import ToolExecutor, CONTRACT_VERSION
+        runner = workflow_service.runtime_runner
+        data = dict(schema_version=CONTRACT_VERSION,
+                    items=ToolExecutor.adapters(runner, auth) if runner else [])
+        return workflow_service.envelope(request_reference.get() or f'req_{uuid4().hex}', 200, data)
 
     @app.get('/session')
     def get_session():
@@ -572,6 +595,10 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
         from .worker_control import health
         data = await run_in_threadpool(health,workflow_service.store,auth['subject']['workspace_id'])
         runtime=getattr(getattr(workflow_service,'runtime_runner',None),'runtime',None)
+        if runtime:
+            from runtime.execution_control import invocation_capacity
+            data['provider_capacity']=invocation_capacity().diagnostics()
+            data['execution']=await run_in_threadpool(runtime.diagnostics,auth)
         controls=getattr(runtime,'resource_controls',None)
         if controls:data['account_capacity']=await run_in_threadpool(controls.diagnostics,auth['subject']['workspace_id'],runtime.clock())
         if graph:=getattr(workflow_service,'account_graph',None):data['account_knowledge']=graph.diagnostics()

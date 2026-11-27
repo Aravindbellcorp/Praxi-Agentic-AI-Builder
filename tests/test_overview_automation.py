@@ -139,8 +139,14 @@ def test_route_cannot_change_one_time_into_recurring_or_drop_recurrence(kind,sch
 
 
 def test_registered_sheet_updates_remain_subject_to_explicit_update_intent():
+    from workflow_api.capability_contracts import catalogue
+    import json
+    from pathlib import Path
+    root=Path(__file__).resolve().parents[1]/'shared/contracts/examples/tools'
+    definitions=[json.loads((root/name).read_text()) for name in ('google-sheets-update-row.json','google-sheets-upsert-record.json')]
+    contracts=catalogue(None,[{'definition':d} for d in definitions])
     for capability in ('tool.google_sheets_update_row','tool.google_sheets_upsert_record'):
-        contract=dict(kind='tool',side_effect='write',capability_id=capability)
+        contract=contracts[capability]
         assert allowed_write(['sheet_update'],contract)
         assert not allowed_write([],contract)
         assert not allowed_write(['sheet_create'],contract)

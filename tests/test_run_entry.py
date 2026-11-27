@@ -56,6 +56,27 @@ def test_missing_inputs_does_not_create_run_or_request_approval(run_context):
     assert 'recipient' in str(error.value)
     assert count(s)==0;assert get(s,w,a)['status']=='draft'
 
+def test_run_rechecks_repaired_setup_without_approving_or_executing(run_context):
+    s,w,a,r=run_context
+    from unittest.mock import patch
+    denied=dict(ready=False,items=[dict(agent_id='reader',tool_id='source_read',
+        authorization_state='denied',reason_codes=['STALE_ASSIGNMENT'])])
+    with patch.object(s.registry_adapter,'review',return_value=denied):
+        with pytest.raises(ApiFailure) as error:start(s,r,a)
+    assert error.value.code=='WORKFLOW_READINESS_FAILED'
+    failed=get(s,w,a)
+    assert failed['status']=='validated'
+    assert not failed['metadata']['validation_report']['ready']
+    assert count(s)==0
+    retried={**r,'idempotency_key':'repaired_setup_run_123'}
+    with pytest.raises(ApiFailure) as error:start(s,retried,a)
+    assert error.value.code=='WORKFLOW_REVIEW_REQUIRED'
+    repaired=get(s,w,a)
+    assert repaired['metadata']['validation_report']['ready']
+    assert repaired['version']==w['version']
+    assert 'approved_by' not in repaired['metadata']
+    assert count(s)==0
+
 @pytest.mark.parametrize('problem',['ontology','binding'])
 def test_invalid_configuration_never_queues_run(run_context,problem):
     s,w,a,r=run_context

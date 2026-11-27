@@ -5,7 +5,7 @@ import re
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('BUILDER_PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 
 
 def load_env():

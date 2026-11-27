@@ -4,9 +4,63 @@ import sqlite3
 import logging
 import os
 import time
-from threading import Lock
+from threading import Lock, Condition, get_ident
+from collections import deque
+from weakref import WeakValueDictionary
 from contextlib import contextmanager
 from pathlib import Path
+
+
+class _WriterGate:
+    """FIFO admission for local writers; SQLite still arbitrates other processes.
+
+    Admission never replays a transaction body. Queue time and SQLite acquisition
+    share the configured busy timeout, rather than multiplying the wait budget.
+    """
+    def __init__(self):
+        self.condition = Condition()
+        self.waiters = deque()
+        self.owner = None
+
+    def acquire(self, deadline):
+        ticket = object()
+        with self.condition:
+            if self.owner == get_ident():
+                raise sqlite3.OperationalError('cannot start a transaction within a transaction')
+            self.waiters.append(ticket)
+            try:
+                while self.owner is not None or self.waiters[0] is not ticket:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        error = sqlite3.OperationalError('database is locked')
+                        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                        raise error
+                    self.condition.wait(remaining)
+                self.waiters.popleft()
+                self.owner = get_ident()
+            except BaseException:
+                self.waiters.remove(ticket)
+                self.condition.notify_all()
+                raise
+
+    def release(self):
+        with self.condition:
+            self.owner = None
+            self.condition.notify_all()
+
+
+_writer_gates = WeakValueDictionary()
+_writer_gates_lock = Lock()
+
+
+def _writer_gate(path):
+    key = (os.getpid(), str(Path(path).resolve()))
+    with _writer_gates_lock:
+        gate = _writer_gates.get(key)
+        if gate is None:
+            gate = _WriterGate()
+            _writer_gates[key] = gate
+        return gate
 
 
 def sqlite_category(exc):
@@ -69,11 +123,17 @@ class WorkflowStore:
         started = time.monotonic()
         category = None
         lock_wait=0
+        gate = _writer_gate(self.path) if write else None
+        admitted = False
         try:
-            db.execute(f'PRAGMA busy_timeout={self.busy_timeout_ms}')
             if not write:
                 db.execute('PRAGMA query_only=ON')
             waiting=time.monotonic()
+            if gate is not None:
+                gate.acquire(waiting + self.busy_timeout_ms / 1000)
+                admitted = True
+            remaining_ms = max(0, int(self.busy_timeout_ms - (time.monotonic()-waiting)*1000)) if write else self.busy_timeout_ms
+            db.execute(f'PRAGMA busy_timeout={remaining_ms}')
             db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
             lock_wait=time.monotonic()-waiting
             yield db
@@ -105,6 +165,8 @@ class WorkflowStore:
                 logging.getLogger(__name__).info('Slow database transaction', extra={
                     'transaction_write': write, 'transaction_seconds': round(elapsed, 4)})
             db.close()
+            if admitted:
+                gate.release()
 
     @staticmethod
     def get(db, workspace, workflow_id, version=None):

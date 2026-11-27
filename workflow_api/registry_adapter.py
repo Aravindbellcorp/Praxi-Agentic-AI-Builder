@@ -1,3 +1,4 @@
+import os
 """Harihar's transport adapter for Aravind's existing registry service.
 
 Configuration is operator-owned, never a browser payload. No connector calls,
@@ -14,7 +15,7 @@ from registry import RegistryService, WorkspacePolicy
 from registry.contracts import RegistryError, validate_json_schema
 from registry.safety import reject_secrets
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('BUILDER_PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 MODEL_ONLY_CAPABILITIES = frozenset({'classify_text', 'generate_report'})
 
 
@@ -269,7 +270,7 @@ class RegistryAdapter:
                         'approver': deepcopy(auth),
                     }
         if pending:
-            self.service.update_approval_evidence(pending, auth)
+            self.service.merge_approval_evidence(pending, auth)
         return self._review(workflow, auth)
 
     def review(self, workflow, auth):
@@ -356,7 +357,15 @@ class RegistryAdapter:
                     if grant:
                         response = self.service.revalidate_assignment(grant['authorization_reference'], agent['agent_id'],
                             tool_id, workflow['workflow_id'], workflow['version'], auth)
-                    else:
+                        if (response['status'] >= 400 and
+                                response['data'].get('error', {}).get('error_code') == 'STALE_ASSIGNMENT'):
+                            # A cached grant is not authority for a new revision.
+                            # Request a fresh exact binding through normal policy,
+                            # schema, scope and approval checks. Never copy approval
+                            # evidence from the superseded binding.
+                            self._grants.pop(cache_key, None)
+                            grant = None
+                    if not grant:
                         response = self.service.assign(agent['agent_id'], capability, binding['input_schema'],
                             binding['output_schema'], auth, workflow['workflow_id'], workflow['version'],
                             destination=binding.get('destination'), tool_id=tool_id)
@@ -380,6 +389,7 @@ class RegistryAdapter:
                         self._grants[cache_key] = deepcopy(assignment)
                         covered.add(tool_id)
                     else:
+                        self._grants.pop(cache_key, None)
                         issues.extend(reasons or ['TOOL_ASSIGNMENT_REQUIRED'])
                     results.append(dict(agent_id=agent['agent_id'], agent_version=record['version'], capability=capability,
                         tool_id=tool_id, authorization_state=state, reason_codes=sorted(set(reasons)),
@@ -397,7 +407,20 @@ class RegistryAdapter:
         """Pending bindings permit planning only; dispatch still requires authorization."""
         with self._lock:
             owner=self._assignment_auth(auth)
+            prefix=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version'])
+            # A cached authorization can outlive its process-local approval
+            # evidence. Only verified persisted consent permits reconstructing
+            # that exact binding; other Registry failures remain denied.
+            for key,grant in list(self._grants.items()):
+                if key[:4]!=prefix or not grant.get('approval_required'):continue
+                evidence=next((c for c in reversed(consents) if c['tool_id']==grant['tool_id'] and c.get('agent_id')==grant['agent_id']),None)
+                if evidence is None:continue
+                response=self.service.revalidate_assignment(grant['authorization_reference'],grant['agent_id'],
+                    grant['tool_id'],workflow['workflow_id'],workflow['version'],owner)
+                if response['status']>=400 and response['data'].get('error',{}).get('error_code')=='APPROVAL_REQUIRED':
+                    self._grants.pop(key,None)
             review=self._review(workflow,owner)
+            evidence_updated=False
             for key,grant in list(self._pending_grants.items()):
                 if key[:4]!=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version']):continue
                 evidence=next((c for c in reversed(consents) if c['tool_id']==grant['tool_id'] and c.get('agent_id')==grant['agent_id']),None)
@@ -406,7 +429,8 @@ class RegistryAdapter:
                     retained[grant['approval_fingerprint']]=dict(reference=evidence['approval_id'],expires_at=evidence['expires_at'],approver=evidence['approver'])
                     response=self.service.update_approval_evidence(retained,self._management_auth(owner))
                     if response['status']>=400:raise RegistryError('APPROVAL_NOT_AUTHORIZED','The action reviewer cannot authorize this binding.',status=403)
-            review=self._review(workflow,owner)
+                    evidence_updated=True
+            if evidence_updated:review=self._review(workflow,owner)
             if any(i['authorization_state'] not in {'authorized','pending_approval'} or set(i.get('reason_codes',[]))-{'APPROVAL_REQUIRED'} for i in review['items']):
                 raise RegistryError('TOOL_ASSIGNMENT_REQUIRED','Resolve denied or missing Registry assignments.',status=403)
             prefix=(owner['subject']['workspace_id'],owner['subject']['subject_id'],workflow['workflow_id'],workflow['version'])

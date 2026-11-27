@@ -1,0 +1,554 @@
+# Praxi stabilization: implementation, deployment and test report
+
+Recorded work date: 27 November 2026. Updated through the Registry assignment fix deployed at 17:35 UTC. Times in deployment evidence and application logs are UTC.
+
+## 1. Status and scope
+
+Phase 1 foundation stabilization, Phase 2 unified execution and Phase 3 fault tolerance/recovery/observability were implemented and deployed. Two subsequent fixes were deployed to Subway: SQLite writer contention and stale Registry assignment recovery. Genuine read-only workflows completed for Simpsons and Subway. The seven failures recorded during Phase 2 were addressed and their checks passed during Phase 3. Full authenticated browser acceptance, load/soak testing and production external-write qualification remain incomplete.
+
+Sections 2–9 retain the Phase 1/2 implementation and historical evidence. Sections 11–14 cover Phase 3 and the subsequent fixes; sections 10, 15 and 16 describe remaining work, the latest recorded deployment and practical checks. Test counts refer to overlapping selections and must not be added together.
+
+This document consolidates work and tests already performed in this session. It does not declare the entire roadmap complete or treat proposed frontend tests as executed tests. Creating this report did not redeploy or change application behavior. Service states below describe the recorded deployment verification, rather than a new uptime check.
+
+## 2. Phase 1: foundation stabilization
+
+### Execution correctness
+
+- Freeze invocation inputs and record their digest so execution and approval refer to the actual payload.
+- Track connected dependency outputs and their digests to detect changed execution inputs.
+- Guard terminal attempts against late or stale updates.
+- Use state versions and compare-and-swap persistence to prevent stale workers from overwriting newer state.
+- Separate operation identity from payload digest in action receipts. Preserve completed receipts and block conflicting reuse or unsafe replay when an external effect is unknown.
+- Improve recovery and worker dispatch reporting so recorded completion reflects execution outcomes.
+- Improve source-pin resolution in Overview planning and dependency integrity checks.
+
+These safeguards reduce stale-state overwrites, mismatches between approved and executed inputs, and duplicate effects during retries. They do not establish an unconditional exactly-once guarantee for every external provider.
+
+### Operational logging
+
+Implemented a Python logging sink in `shared/operational_logging.py` with:
+
+- UTC date and time, severity, module, source filename and line, and function name.
+- Structured execution metadata such as workspace, run, step, invocation, attempt, operation, correlation and request identifiers.
+- Duration, status and error code where emitted by the instrumented operation.
+- One private rotating `.txt` log per process, with configurable level, size and retention.
+- Sanitized and bounded metadata; raw provider payloads, secrets and unrestricted exception details are excluded from this sink.
+
+This supports tracing instrumented operations through the application. It does not automatically log every Python function or dump the contents of every input file. Durable database execution events remain the execution audit authority.
+
+### Phase 1 deployment and tests
+
+Release directory: `.local/foundation-phase1-release-20261127T144943Z/`.
+
+Final release test logs record:
+
+| Candidate | Result | Evidence file |
+|---|---|---|
+| Shared backend | 19 passed; 6 warnings; 2 subtests passed | `shared-release-final.log` |
+| Simpsons | 26 passed; 6 warnings; 2 subtests passed | `simpsons-release-final.log` |
+| Subway | 38 passed; 7 warnings; 2 subtests passed | `subway-release-final.log` |
+
+These selections overlap. Earlier development runs contained failures that were corrected before the final release checks. The release also contains dependency installation, deployment, read-only smoke and state-count verification evidence.
+
+## 3. Phase 2: unified execution and communication contracts
+
+### Shared execution boundary
+
+Added `runtime/executors.py` with a common invocation executor and agent/tool executors. Registered workflow invocations now share validation, authorization, persistence, dispatch and result handling while retaining the existing owning runtime guards.
+
+The boundary performs the following sequence:
+
+1. Validate the versioned request, exact input digest and input schema.
+2. Reject secret-bearing values detected by the existing safety checks.
+3. Check authorization and persist execution start.
+4. Recheck authorization before dispatch through the existing guarded execution path.
+5. Recheck authority and validate the result before recording success.
+6. Persist a typed completed, failed or waiting result with references, digests and available lineage.
+
+Pending queries remain waiting rather than being mislabeled as successful. Cached action receipts are not logged as fresh provider dispatches. Existing cancellation, approval, budget, lease and action-journal behavior remains part of execution.
+
+### Versioned contract
+
+Added `shared/contracts/execution-invocation-v1.json` and registered it through `registry/contracts.py`. The existing `shared/contracts/` directory remains the authoritative contract source.
+
+Requests carry execution kind, workspace, run, step, invocation and parent identifiers; attempt; registered capability ID/version; input reference/digest; authority context; limits; operation identity; and source lineage. Results use defined statuses and typed errors, including retryability, with controlled output references rather than an unrestricted payload dump.
+
+Execution requests/results are retained in additive run JSON metadata, with durable `execution.started` and `execution.result` events. Existing contract versions were not replaced.
+
+### Runtime and planner integration
+
+| File | Change |
+|---|---|
+| `runtime/graph.py` | Route tool preparation through the shared executor and pass frozen input and schema information into agent execution. |
+| `runtime/service.py` | Integrate shared executors with guarded dispatch, fresh tool authorization, ownership fences and durable contract/result persistence. |
+| `runtime/delegation.py` | Route delegated model/tool execution through the common boundary and retain parent invocation relationships. |
+| `workflow_api/business_investigations.py` | Apply the shared contract boundary to agent and retrieval execution while retaining case lifecycle, scheduler and existing control-node timeout behavior. |
+| `planner/validation.py` | Check output mapping types against known target input types; allow compatible integer-to-number mapping. |
+| `workflow_api/live_providers.py` | Detect duplicate registrations, provide registered input schemas and report adapter readiness. |
+| `workflow_api/main.py` | Add authenticated `GET /execution-adapters` diagnostics. |
+| `shared/operational_logging.py` | Carry parent invocation IDs through the existing log context. |
+| `scripts/validate_contracts.py` | Validate the new execution contract and definitions. |
+| `tests/test_unified_execution.py` | Add focused execution, registration, mapping and adapter checks. |
+| `tests/test_business_investigations.py` | Verify scoped canonical requests and completed results alongside existing checks. |
+
+Adapter diagnostics distinguish static side effects from workflow-scoped effects. A workflow-scoped adapter remains discoverable while the bound workflow's actual effect still goes through existing approval controls. Missing, invalid or incompatible static registrations are reported rather than silently accepted.
+
+Source/configuration discovery, trigger polling and authorized case-evidence reads remain specialized non-runtime helpers. This work did not replace every connector call throughout the repository.
+
+## 4. Phase 2 deployment and state preservation (historical)
+
+Final release directory:
+
+```text
+/home/raf/agentic-ai-builder/.local/unified-phase2-release-20261127T155305Z
+```
+
+Release ID: `unified-phase2-release-20261127T155305Z-439613697917`.
+
+Base commit: `ad603ac6bd7e1351d50cb829bf0c7a5f0ef92d2c`.
+
+Changes were deployed from isolated release copies. No new Git commit was created or published as part of this deployment.
+
+| Service | Recorded result | Release application directory |
+|---|---|---|
+| `agentic-builder-backend.service` | Active | `shared/app` |
+| `agentic-builder-worker.service` | Active | `shared/app` |
+| `agentic-builder-simpsons.service` | Active | `simpsons/app` |
+| `agentic-builder-subway.service` | Active | `subway/app` |
+
+Phase 2 did not change or rebuild the frontend. The existing frontend, nginx and Subway Mongo service were retained. Dependencies reuse the locked Phase 1 environment. No database DDL migration was introduced; the new request/result fields are additive JSON metadata.
+
+Deployment preservation checks recorded:
+
+- Ten consistent SQLite backups, with integrity checks, and private service configuration snapshots.
+- All original saved workflow revisions unchanged against the final preactivation backups: 85,189 shared, 114 Simpsons and 111 Subway revisions.
+- Client isolation and source-binding rows unchanged in those three workflow databases.
+- Selected persisted row counts retained across ten databases.
+- Original schedule configurations preserved: 10 Simpsons and 22 Subway schedules; no original shared schedules.
+- Final deployed source hashes checked against the release manifest.
+
+Authenticated direct API checks returned HTTP 200 for session, worker-health, workflow, run, data-source and adapter diagnostics. Current worker heartbeats were active; historical stale worker records remain in the health response. Public login returned 200 and unauthenticated access checks behaved as expected. Authenticated public browser acceptance was not run.
+
+## 5. Automated Phase 2 testing actually completed
+
+Counts below belong to individual test selections. They overlap and must not be added into one unique-test total. Warning counts are retained because these were not warning-free runs.
+
+| Selection | Recorded result | Evidence in final release |
+|---|---|---|
+| Execution boundary, business investigation and live provider checks | 36 passed; 218 warnings | `final-boundary-tests.log` |
+| Dispatch safety: approvals, expiry, cancellation, authority revocation and distinct actions | 6 passed; 2 warnings | `dispatch-safety.log` |
+| Foundation persistence against disposable PostgreSQL 16 | 6 passed; 2 warnings | `postgres-tests.log` |
+| Final shared unified execution tests | 6 passed; 2 warnings | `final-shared-tests.log` |
+| Final Simpsons unified execution tests | 6 passed; 2 warnings | `final-simpsons-tests.log` |
+| Final Subway unified execution tests | 6 passed; 2 warnings | `final-subway-tests.log` |
+| Broader source/startup selection | 96 passed; 1 failed; 226 warnings | `source-startup-tests.log` |
+| Broader domain/schedule selection | 60 passed; 1 failed; 6 warnings; 2 subtests passed | `domain-schedule-fixes.log` |
+| Unified execution plus integrated procurement | 11 passed; 5 failed; 86 warnings | `scoped-adapter-tests.log` |
+
+PostgreSQL checks covered retry/concurrent state updates, stale-event rollback and terminal guards. The disposable PostgreSQL cluster was stopped after testing. Contract validation and whitespace/diff checks also passed.
+
+During implementation, focused checks exposed issues involving receipt-conflict priority, durable event association, enriched investigation output validation, control-node timeout compatibility and workflow-scoped adapter discovery. These were corrected and affected checks rerun. Final passing selections above reflect those corrections.
+
+### Seven failures recorded during Phase 2 (subsequently addressed)
+
+1. `tests/test_overview_automation.py::test_registered_sheet_updates_remain_subject_to_explicit_update_intent`: the minimal legacy contract fixture lacks operation semantics used by the existing implementation. The relevant `allowed_write` implementation was verified unchanged against the base implementation.
+2. `tests/test_simpsons_recurring_queries.py::test_real_router_paraphrase_excludes_public_synthesis_from_internal_scope`: punctuation mismatch in the expected internal goal. The relevant implementation was unchanged.
+3. `tests/test_integrated_procurement.py::IntegratedTests::test_master_cannot_skip_required_reviews`.
+4. `tests/test_integrated_procurement.py::IntegratedTests::test_native_prompt_to_approved_sends_and_tracking`.
+5. `tests/test_integrated_procurement.py::IntegratedTests::test_parent_disable_stops_coordinator`.
+6. `tests/test_integrated_procurement.py::IntegratedTests::test_rejected_send_never_submits`.
+7. `tests/test_integrated_procurement.py::IntegratedTests::test_unknown_send_is_frozen_and_not_replayed`.
+
+All five procurement failures were reproduced on an isolated Phase 1 baseline. Their evidence is in `procurement-phase1-baseline.log` and `procurement-phase1-baseline-rest.log`. These tests used mocked providers; they did not send live procurement emails. None of these failures was hidden by weakening an assertion. They were subsequently addressed during Phase 3; all seven selected checks passed. Section 11 explains the test-fixture and expectation corrections. This historical section retains the failures rather than presenting the original Phase 2 selections as all passing.
+
+## 6. Genuine live read-only workflow verification
+
+| Tenant | Workflow ID | Run ID | Result |
+|---|---|---|---|
+| Simpsons | `cw_20e717e10bc51b02a5f421e7` | `run_68d654bc0c994e7da464aeda7c3a6899` | Completed |
+| Subway | `cw_f4493c612021e8e0ffb54e23` | `run_fd430559912c4525a3ad40d2422bcbc1` | Completed |
+
+Simpsons counted complaint tickets grouped by recorded status and produced an evidence-backed report. Subway retrieved up to five authorized purchasing records and produced a summary. These were genuine reads and model execution, rather than fixture-only tests. Each run retained four execution contract records and three output references. The external action journal recorded zero confirmed external effects for both runs; external writes were disabled.
+
+Correlation IDs:
+
+```text
+Simpsons: phase2_verify_simpsons_20261127T155154
+Subway:   phase2_verify_subway_20261127T154759
+```
+
+The live runs completed on the initial Phase 2 release. The final release changed adapter-discovery diagnostics. The execution and tool-preparation method AST hashes were checked as identical across those releases, and final health/source checks passed. The live workflows were not rerun after that diagnostic-only patch.
+
+### Important verification limitations
+
+- The original Simpsons operating-hours request required clarification because possible source fields did not establish an approved business meaning. The status-count run does not prove the operating-hours calculation.
+- Existing saved Simpsons workflows were rejected for stale source/query metadata. Their validation was not bypassed. A fresh verification workflow was saved and run after explicit user approval.
+- An initial Subway verification attempt tried to execute before saving its prepared workflow and returned `WORKFLOW_NOT_FOUND`. The verification sequence was corrected; the completed run above used an existing valid saved workflow.
+- Saving a fresh production verification workflow was initially rejected by automatic approval review as a persistent mutation. The user subsequently explicitly approved saving and running the specified Simpsons workflow. No blanket production-write qualification is implied.
+
+## 7. Log format and how to inspect logs
+
+The implemented format is:
+
+```text
+UTC timestamp | LEVEL | module | file.py:line | function | structured key=value fields
+```
+
+Important execution events include `execution.contract.validated`, `execution.provider.dispatch` and `execution.result.validated`. Match a run or correlation ID across events to follow the work. An ERROR event should be investigated together with the persisted run result, rather than treated as successful completion.
+
+The default filename is `.local/logs/builder-<PID>.txt` inside the running application's state directory. Discover the current process and follow its log:
+
+```bash
+service=agentic-builder-simpsons.service
+app="$(systemctl show "$service" --property=WorkingDirectory --value)"
+pid="$(systemctl show "$service" --property=MainPID --value)"
+tail -n 100 -F "$app/.local/logs/builder-$pid.txt"
+```
+
+Use `agentic-builder-subway.service` for Subway, `agentic-builder-backend.service` for the shared API, or `agentic-builder-worker.service` for the worker. Press Ctrl+C to stop following. Recompute the PID and filename after a restart.
+
+Configuration is available through `BUILDER_LOG_DIR`, `BUILDER_LOG_LEVEL`, `BUILDER_LOG_MAX_BYTES` and `BUILDER_LOG_BACKUPS`. Defaults are INFO, 10 MiB per file and five rotated backups. The directory default is the application's `.local/logs`. Log files are created with private permissions.
+
+Sanitized examples from the actual live runs are retained in `simpsons-correlated-log-examples.txt` and `subway-correlated-log-examples.txt` inside the final release. Raw datasets are not dumped into operational logs. The logs show source file/function for emitted events, rather than an exhaustive trace of every function in every file.
+
+## 8. Frontend acceptance still to perform
+
+Open <https://praxi.bellcorpstudio.com/login> and sign in normally. Use separate browser profiles for Simpsons and Subway to check tenant isolation.
+
+### Inspect completed runs
+
+Locate the two run IDs in section 6 through the workflow/run history. Confirm completed status, node timeline, available report and evidence references. Refresh the page and verify the same persisted run remains visible. Verify that each tenant exposes only its authorized resources.
+
+### Run fresh read-only examples
+
+Simpsons prompt:
+
+> Using the authorized tickets dataset, count complaint tickets grouped by their recorded status and prepare an evidence-backed report. Use all matching records without a date restriction. Do not perform external actions.
+
+Subway prompt:
+
+> Analyze purchase-order counts and total values by status and currency, and prepare an evidence-backed report. Do not perform external actions.
+
+These are proposed acceptance prompts, not a claim that both exact prompts have already passed. Review the generated plan and use the normal save/run and approval flow. Check the chosen source, completed dependencies, evidence references, report limitations and numerical totals against the same source snapshot. Keep currency totals separate. Check that refreshing preserves the run and that no external action was introduced.
+
+For failures, record the prompt, workflow/run ID, expected result, actual result and screenshot. Check browser Console/Network together with correlated backend logs; do not share credentials or an unredacted HAR export.
+
+### Additional acceptance coverage
+
+- Empty results, invalid input, unavailable sources and stale source bindings should give useful errors or clarification.
+- Reject/expire approvals, cancel execution, retry failures and test restart recovery on staging or dedicated test resources. Verify that side effects are not duplicated.
+- If testing schedules, inspect the intended timezone, next occurrence, source scope and approvals before activation. Use a near-term staging schedule to check actual firing and durable history.
+- Record each scenario as PASS, FAIL or BLOCKED with evidence.
+
+Authenticated browser automation, full frontend regression, load/soak testing and live external-write verification were not performed. Phase 3 subsequently added focused frontend tests, type checking, lint and production-build verification; those do not establish full browser acceptance.
+
+## 9. Inspecting evidence and rerunning the focused check
+
+Find the currently configured release and inspect its recorded version:
+
+```bash
+service=agentic-builder-simpsons.service
+app="$(systemctl show "$service" --property=WorkingDirectory --value)"
+release="$(dirname "$(dirname "$app")")"
+cat "$app/runtime/release.json"
+systemctl is-active "$service"
+```
+
+For the release layout documented here, rerun the focused unified execution tests:
+
+```bash
+cd "$app"
+"$release/venv/bin/python" -m pytest -q tests/test_unified_execution.py --tb=short --disable-warnings
+```
+
+Inspect historical deployment evidence directly:
+
+```bash
+recorded_release=/home/raf/agentic-ai-builder/.local/unified-phase2-release-20261127T155305Z
+python3 -m json.tool "$recorded_release/final-verification.json"
+python3 -m json.tool "$recorded_release/saved-workflow-preservation.json"
+python3 -m json.tool "$recorded_release/simpsons-live-workflow.json"
+python3 -m json.tool "$recorded_release/subway-live-workflow.json"
+```
+
+Other evidence includes `manifest.json`, `deployment-result.json`, `read-only-smoke.json`, `state-preservation.json`, test logs and the `backups/` directory. These are local operational artifacts and can contain internal metadata; do not publish the entire release directory or private configuration snapshots.
+
+## 10. Remaining work
+
+The following work is still outstanding:
+
+- Complete authenticated frontend acceptance for both tenants: login, workflow creation/save, Run, per-attempt traces, refresh persistence, reports, approvals, cancellation and tenant isolation.
+- Test the user's existing email-capable Purchase Order Status Report through the browser. The latest repair verified its query authorization and retained email approval, without starting it or sending email.
+- Verify actual production purchasing data. The independently checked Subway aggregation used the active immutable demonstration dataset, which is explicitly modeled data.
+- Define and approve the population/field semantics for the Simpsons operating-hours calculation. The status-count check does not establish those semantics.
+- Complete load/soak testing and provider-specific failure, reconciliation and external-write qualification on dedicated test resources.
+- Verify delivery to an actual remote OpenTelemetry collector. Exporter diagnostics and durable local execution events do not prove remote receipt.
+- Assess unsupported crash/recovery boundaries and explicitly blocked ambiguous writes. The implementation does not guarantee exactly-once behavior for every external provider.
+
+The original seven Phase 2 failures are no longer listed as unresolved: the affected selections passed during Phase 3. Passing those selections does not establish that the entire repository test suite is green. No Phase 4 implementation or full-roadmap completion is claimed.
+
+## 11. Phase 3: fault tolerance, recovery and observability
+
+### Bounded provider execution
+
+`runtime/execution_control.py` adds a process-level invocation capacity limit. The default is 32 concurrent invocations, configurable through `BUILDER_INVOCATION_CONCURRENCY` from 1 to 256. It rejects excess work rather than building an unbounded waiting queue.
+
+If the caller times out or cancels while an underlying synchronous provider call continues, the occupied slot remains held until that call actually settles. This prevents repeated timeouts from creating unlimited background calls. Diagnostics report capacity, in-flight calls, rejections and outstanding calls after caller exit. They explicitly identify process scope and lack of remote termination support. An uncooperative synchronous call cannot safely be killed by the Python timeout mechanism.
+
+### Retry policy and durable recovery
+
+`runtime/retry_policy.py` centralizes retry classification and delay calculation. It uses a bounded exponential delay with jitter, trusted transient error codes and explicit retry-safe/read behavior. External writes are excluded from automatic retry under this policy.
+
+`runtime/graph.py` records the failed attempt, persists its future `available_at` time, and uses a distinct invocation for the next attempt while retaining the operation identity and frozen inputs. Worker claims and lease renewal are logged. Existing search-recovery guards in deployed variants were preserved and integrated with the common delay calculation and attempt boundary.
+
+Configuration:
+
+| Variable | Recorded behavior |
+| --- | --- |
+| `BUILDER_INVOCATION_CONCURRENCY` | Default 32; accepted range 1–256; process-local capacity. |
+| `BUILDER_RETRY_BASE_SECONDS` | Default 1 second. |
+| `BUILDER_RETRY_MAX_SECONDS` | Default 60 seconds; maximum 3,600 seconds. |
+
+Excessive provider retry guidance produces a typed failure instead of retrying earlier than the provider permits. Recovery retains existing ownership, approval, cancellation, action-receipt and source-pin checks. Ambiguous writes remain blocked for reconciliation; arbitrary model context is not automatically replayed across unsupported crash boundaries.
+
+### Execution timing, events and diagnostics
+
+`runtime/executors.py` records measured execution start, end and duration in result lineage. `runtime/service.py` retains this timing and the step, invocation, parent, attempt, operation and reference metadata in durable records. Run terminal timing uses the actual run interval. Ownership rejection is logged.
+
+Authenticated worker-health diagnostics now include process invocation capacity and scoped execution diagnostics such as run states, stale leases, effects, retry events, telemetry backlog and actual persistence engine. The production application stores used in these releases are SQLite. PostgreSQL verification used a disposable test cluster; it was not a production migration.
+
+`runtime/observability.py` exports spans only when real start/end timing exists. It preserves available parent/upstream relationships using a bounded context cache. It does not fabricate zero-duration spans for every instantaneous event or promise complete parent linkage after every restart.
+
+The exporter records confirmed batch success/failure using bounded buffering and timeouts. Recorded SDK settings include a 2,048-item queue, batches of 128 and a five-second timeout. A buffered event is not proof that a remote collector received it. Durable database events remain the execution audit authority.
+
+### Frontend attempt traces and deployment dependency
+
+| File | Resulting behavior |
+| --- | --- |
+| `frontend/src/features/builder/trace-attempts.ts` | Groups trace records by exact invocation, keeping legacy unattributed records separate. |
+| `frontend/src/features/builder/NodeTrace.tsx` | Displays each attempt's own input/output/error/timing, preserves failed attempts, and distinguishes graph transitions from data handoffs. |
+| `frontend/src/features/builder/useWorkflowTrace.ts` | Avoids leaving steps running after the owning run becomes terminal. |
+| `frontend/src/domain/types.ts` | Includes cancelled step status. |
+| `frontend/src/features/builder/NodeTrace.test.tsx` | Covers the changed attempt presentation. |
+
+Partial and uncertain outcomes remain visibly qualified. Phase 3 also upgraded the deployed frontend's Next.js dependency from 16.4.3 to 16.4.6 after the build security gate rejected the earlier version. The production build subsequently passed; the gate was not bypassed. The frontend has its own release dependencies and build artifacts.
+
+### The seven earlier failures
+
+All five procurement tests passed after correcting their mocked asynchronous execution setup to advance the queued ingestion stage before checking downstream review/send behavior. Their safety assertions remained in place; the tests did not send live procurement emails.
+
+The spreadsheet-intent test was updated to use the actual capability contracts rather than an incomplete legacy fixture. The Simpsons paraphrase expectation was corrected for punctuation while retaining independent checks that public synthesis is excluded from internal scope. These corrections establish passing regression checks, not new proof of live provider delivery.
+
+### Phase 3 automated checks
+
+These selections overlap. Counts and warnings are copied from recorded evidence.
+
+| Selection | Recorded result |
+| --- | --- |
+| Seven previously failing regressions | 7 passed; 58 warnings. |
+| Root focused reliability selection | 78 passed; 11 warnings. |
+| Simpsons candidate reliability selection | 78 passed; 11 warnings. |
+| Subway candidate reliability selection | 77 passed; 11 warnings. |
+| Initial shared candidate selection | 74 passed; 3 failed because of stale worker fixtures. |
+| Final restart/concurrency selection, each of shared, Simpsons and Subway | 24 passed; 2 warnings per candidate after fixture correction. |
+| Final retry selection | 18 passed; 2 warnings. |
+| Disposable PostgreSQL checks | 6 passed; 2 warnings. |
+| Schedule/recovery checks | 6 passed; 2 warnings. |
+| Focused frontend tests | 6 passed. |
+| Frontend type checking, focused lint, production build | Passed. |
+| Contract validation and whitespace checks | Passed. |
+
+The initial shared selection was not rerun as the identical full selection after the fixture correction; the affected restart/concurrency checks were rerun successfully. The report retains that distinction.
+
+Schedule tests covered restart handling, stale ownership, concurrent due work, completed-send replay protection, uncertain Gmail effects blocking overlap, subscription cancellation and isolation. They used controlled test resources; they do not certify all live schedule/provider combinations.
+
+### Phase 3 deployment and preservation
+
+Release directory: `.local/reliability-phase3-release-20261127T163145Z/`.
+
+Release ID: `reliability-phase3-release-20261127T163145Z-5c760fa3805d`.
+
+Recorded activation: **27 November 2026, 16:43:22 UTC**. Shared API, shared worker, Simpsons, Subway and frontend were active at deployment verification. Frontend build ID: `i4Y10n2RlumNrZ5fGqr5k`.
+
+The rollout used isolated application copies and consistent backups of ten SQLite databases, with private service configuration snapshots. It verified original workflow revisions, tenant/source bindings, action-effect rows and schedule configurations against the backups. Recorded original revision counts were 85,189 shared, 114 Simpsons and 112 Subway; original schedule counts were 0, 10 and 22 respectively. These are historical preservation counts, not current totals.
+
+No DDL migration was introduced. Source hashes matched the release manifests. No new Git commit or remote publication was created as part of these deployments. Subway subsequently moved to the two inherited fix releases described below; shared, Simpsons and frontend retained the Phase 3 release.
+
+## 12. Phase 3 live read-only verification
+
+| Tenant | Workflow ID | Run ID | Recorded result |
+| --- | --- | --- | --- |
+| Simpsons | `cw_6d48a63b66d5fe144af20abf` | `run_3094818f6d634499994807c8448f3f52` | Completed. |
+| Subway | `cw_0e5585e08b4dff0086ea8c0e` | `run_3b4196d3083845b19c110a94981d3591` | Completed. |
+
+Each run retained four execution attempts/contracts with timed results and three output references. Each had zero external action-effect records. Correlated logs were checked using:
+
+```text
+Simpsons: phase3_verify_simpsons_20261127T164549
+Subway:   phase3_verify_subway_20261127T164551
+```
+
+Subway purchase-order aggregation was independently compared with all eight source purchase orders across five status/currency groups. Counts and sums matched. The query used no date restriction and returned all five result groups without further pages.
+
+The checked source was **`subway-demonstration-v1`**, an explicitly modeled demonstration dataset. Its source SHA-256 was `e29d250b172a64701e3af577a8fa4c5db77d5662e68f3c1ddfd1bfeda128f80c`. This proves agreement against that immutable demonstration snapshot, not current production purchasing activity or official Subway policy.
+
+Authenticated direct API checks and served frontend-build checks passed. Authenticated public browser acceptance was not performed. The initial verification-script routing errors were corrected and successful final checks retained; initial attempt artifacts were preserved rather than presented as successful runs.
+
+## 13. Deployed fix: SQLite workflow database contention
+
+### Reported issue and diagnosis
+
+The Purchase Order Status Report displayed `API_DATABASE_BUSY` with an unknown command outcome. Reported request/correlation ID: `c20006f6-5b68-4bb0-9264-dd2a789636f4`.
+
+The failed request waited approximately three seconds before returning 503. The idle expiry worker was taking write transactions, contributing to contention with API writes. Inspection found no runtime run created for the failed request or the affected workflow at that verification point.
+
+### Implementation
+
+| File | Change |
+| --- | --- |
+| `workflow_api/storage.py` | Adds FIFO writer admission shared by store instances for the same resolved SQLite path in one process. Waiting consumes the transaction's existing timeout budget; transaction bodies are not replayed automatically. Readers do not acquire this writer gate. |
+| `runtime/service.py` | Expiry performs a read-only candidate scan first, then rereads and updates only actually expired runs under a write transaction. Concurrent cancellation is preserved. |
+| `runtime/worker.py` | Non-fair polling filters out leases and deferred work that are not due before attempting execution. |
+| `tests/test_sqlite_writer_contention.py` | Covers writer ordering, readers, external lock timeouts, timed-out queue cleanup, idle expiry and cancellation between scan/update. |
+
+The admission gate is process-local. SQLite remains responsible for cross-process locking, and external lock contention can still return a bounded typed error. This fix does not claim to eliminate every possible database-busy response or migrate production to PostgreSQL.
+
+### Deployment and verification
+
+Release: `.local/sqlite-writer-fix-20261127T171208Z/`.
+
+Release ID: `sqlite-writer-fix-20261127T171208Z-d5eb6c07b544`.
+
+Activated on Subway only at **17:13:26 UTC**. The isolated release inherited the deployed Phase 3 tenant code. Other service PIDs and the frontend were unchanged. A consistent Subway database backup and private service snapshot were retained; original revisions, tenant/source bindings and existing effect rows were preserved.
+
+Focused checks passed on the working tree and actual Subway candidate: **81 passed; 15 warnings**. Separate disposable PostgreSQL checks passed: **6 passed; 2 warnings**.
+
+The affected saved workflow loaded and compiled through the normal APIs. Eight concurrent reads completed successfully. At the recorded check, workflow read took approximately 149 ms and compilation 351 ms; these are observations, not load-test benchmarks. No workflow execution or email was performed during verification.
+
+## 14. Deployed fix: stale capability assignment and failed-check recovery
+
+### Reported issue and diagnosis
+
+The same Purchase Order Status Report subsequently displayed `WORKFLOW_READINESS_FAILED`, with `STALE_ASSIGNMENT` for `subway_query`.
+
+| Field | Recorded value |
+| --- | --- |
+| Workflow | `cw_01c68b78a90201a753ed7b25`, revision 1. |
+| Composition | `composition_01c68b78a90201a753ed7b25`. |
+| Query agent | `ca_2b598b568417c49b2e979590`. |
+| Request/correlation | `1945922f-aac5-4534-951c-b3ee2de016bd`. |
+
+Normal workflow inspection and compilation reproduced the problem: the adapter retained a cached grant after the registered agent revision changed. Revalidation returned `STALE_ASSIGNMENT`, but subsequent reviews kept retrying the same cached grant. The saved workflow also retained a failed readiness report with that blocking issue. Email independently remained pending approval.
+
+### Implementation
+
+`workflow_api/registry_adapter.py` now removes a stale cached grant and requests a new assignment through `RegistryService.assign`. Current subject/workspace, agent, tool, schemas, permissions, scopes, policy, destination and approval checks still apply. It does not copy approval evidence from an old binding or grant authority from browser/model input. Non-authorized cached entries are removed rather than retained as executable grants.
+
+`workflow_api/run_entry.py` now allows a later explicit Run to perform full validation again when a validated revision has a saved failed readiness report. The normal validator, including semantic review where applicable, must succeed. Approved/published revisions and explicit human review/action gates retain their existing handling. This avoids permanently trapping an otherwise repaired workflow behind an earlier setup failure.
+
+Regression tests were added in `tests/test_registry_assignment_refresh.py` and `tests/test_run_entry.py`. Existing adapter expectations were updated to assert the new behavior: an eligible current policy can issue a fresh grant, while a disabled tool still returns `TOOL_UNAVAILABLE`. Direct Registry revalidation continues to reject stale references.
+
+### Tests and deployment
+
+| Selection | Recorded result |
+| --- | --- |
+| Working-tree Registry/API/worker-authorization selection | 53 passed; 298 warnings; 16 subtests passed. |
+| Actual Subway candidate Registry/API/composition/action-approval selection | 95 passed; 378 warnings; 16 subtests passed. |
+| Working-tree Run/readiness selection | 68 passed; 18 warnings. |
+| Actual Subway candidate Run/readiness selection | 68 passed; 18 warnings. |
+| Contracts, Python syntax and scoped whitespace checks | Passed. |
+
+Tests cover fresh binding after agent re-registration, disabled tools, incompatible schemas, missing scopes, revoked provider authority and new approval requirements. Run tests verify that repaired setup is rechecked without automatically approving or executing it. Counts overlap and are not a unique-test total.
+
+Release: `.local/registry-refresh-fix-20261127T173034Z/`.
+
+Release ID: `registry-refresh-fix-20261127T173034Z-a2cf5d1db0b7`.
+
+Activated on Subway only at **17:35:02 UTC**. It inherits the SQLite contention fix and all prior deployed tenant changes. Only two application files changed in this release: the Registry adapter and Run entry handler. No frontend rebuild or database schema migration was required.
+
+Post-deployment checks verified source hashes, service readiness and unchanged `revisions`, `client_isolation` and `client_source_bindings` tables against the consistent preactivation backup. Other service PIDs were unchanged.
+
+For the exact saved workflow, `subway_query` was authorized both before and after normal compilation; the registered agent advanced from version 1 to 2 without becoming trapped behind a stale grant. The email tool remained `pending_approval` with `approval_required: true`. The overall Registry review therefore was not reported as fully authorized; pending email approval remained visible. Runtime readiness distinguishes that expected approval state from a blocking missing capability.
+
+No run was started and no email was sent during this verification. The saved failed report was deliberately not edited directly; the user's next explicit Run uses the tested full revalidation path. The complete browser Run-to-email scenario remains unverified.
+
+## 15. Latest recorded deployment and rollback references
+
+These are recorded deployment results, not a new uptime check performed while writing this document.
+
+| Service | Latest recorded application release | Recorded state |
+| --- | --- | --- |
+| `agentic-builder-backend.service` | `reliability-phase3-release-20261127T163145Z/shared/app` | Active at recorded verification. |
+| `agentic-builder-worker.service` | `reliability-phase3-release-20261127T163145Z/shared/app` | Active at recorded verification. |
+| `agentic-builder-simpsons.service` | `reliability-phase3-release-20261127T163145Z/simpsons/app` | Active at recorded verification. |
+| `agentic-builder-subway.service` | `registry-refresh-fix-20261127T173034Z/subway/app` | Active after latest fix verification. |
+| `agentic-builder-frontend.service` | `reliability-phase3-release-20261127T163145Z/frontend` | Active at recorded verification; unaffected by subsequent Subway fixes. |
+
+All release paths above are relative to `/home/raf/agentic-ai-builder/.local/`. Existing nginx and Subway Mongo services were retained. The Python fix releases reuse the locked Phase 1 environment; Phase 3 frontend dependencies are separate.
+
+Recorded systemd overrides, newest first for Subway:
+
+1. `~~~~~~registry-refresh-fix.conf`: removing only this override and restarting Subway selects the prior SQLite writer-fix release.
+2. `~~~~~sqlite-writer-fix.conf`: removing this too selects Subway's Phase 3 configuration.
+3. `~~~~reliability-phase3.conf`: the Phase 3 override applies to all five listed services; removing it after any newer service-specific override selects the preceding configuration for that service.
+4. `~~~unified-phase2-final.conf` and `~~unified-phase2.conf`: historical Phase 2 layers below Phase 3.
+
+These are rollback references, not executed rollback commands. Inspect actual current service configuration before acting. Reload systemd after changing an override and restart only the intended services. Preserve current databases: restoring an older backup can erase newer legitimate activity and is not a routine code rollback.
+
+## 16. Testing, logs and evidence after the latest fixes
+
+### Frontend check for the reported workflow
+
+1. Sign in normally at <https://praxi.bellcorpstudio.com/login> using the Subway account.
+2. Fully reload the page and reopen Purchase Order Status Report.
+3. Click Run once. The normal Run path should recheck the previously failed readiness report.
+4. Confirm the stale query-assignment error is absent. Inspect source scope, run timeline and any report produced.
+5. If email approval appears, review the exact recipient and message before approving it. A pending email approval is expected; successful live email delivery was not established by the repair verification.
+6. Refresh and confirm the same persisted run/history remains visible. If a new failure occurs, retain its request/correlation and run IDs and inspect correlated logs.
+
+See section 8 for additional tenant, error, approval and schedule acceptance scenarios. Deliberate restart, fault injection and external-write tests should use dedicated test resources.
+
+### Inspect current logs
+
+The command below discovers the configured application and PID rather than assuming an older release directory:
+
+```bash
+service=agentic-builder-subway.service
+app="$(systemctl show "$service" --property=WorkingDirectory --value)"
+pid="$(systemctl show "$service" --property=MainPID --value)"
+tail -n 100 -F "$app/.local/logs/builder-$pid.txt"
+```
+
+If `BUILDER_LOG_DIR` overrides the default directory, use that configured path. Recompute the PID after restarts. Press Ctrl+C to stop following. For service startup errors, also use:
+
+```bash
+journalctl -u agentic-builder-subway.service -n 100 --no-pager
+```
+
+Operational log fields, rotation settings and payload sanitization are described in sections 2 and 7. Raw datasets, secrets and complete provider payloads are not dumped into these logs.
+
+### Rerun the latest focused checks
+
+These tests use disposable test resources rather than executing the saved email workflow:
+
+```bash
+service=agentic-builder-subway.service
+app="$(systemctl show "$service" --property=WorkingDirectory --value)"
+release="$(dirname "$(dirname "$app")")"
+cd "$app"
+"$release/venv/bin/python" -m pytest -q tests/test_registry_assignment_refresh.py tests/test_run_entry.py tests/test_workflow_readiness.py --tb=short --disable-warnings
+```
+
+The command above is a suggested focused rerun, not a claim that this exact combined selection was run while writing the report. Recorded selections and their actual counts appear in sections 11, 13 and 14.
+
+### Evidence index
+
+| Release directory under `.local/` | Evidence to inspect |
+| --- | --- |
+| `foundation-phase1-release-20261127T144943Z` | Final shared/Simpsons/Subway test logs and Phase 1 deployment evidence. |
+| `unified-phase2-release-20261127T155305Z` | `final-verification.json`, `saved-workflow-preservation.json`, live-workflow JSON, test logs and backups. |
+| `reliability-phase3-release-20261127T163145Z` | `final-verification.json`, `deployment-result.json`, `state-preservation.json`, `public-build-verification.json`, `simpsons-phase3-live.json`, `subway-phase3-live.json`, `subway-source-baseline.json`, test/build logs and backups. |
+| `sqlite-writer-fix-20261127T171208Z` | `final-verification.json`, `live-verification.json`, `manifest.json`, `deployment-result.json`, `candidate-tests.log`, `postgres-tests.log` and backup. |
+| `registry-refresh-fix-20261127T173034Z` | `final-verification.json`, `manifest.json`, `deployment-result.json`, `candidate-tests.log`, `run-tests.log`, `contracts.log`, `deploy.log` and backup. |
+
+These artifacts contain operational/internal metadata. Do not publish private configuration snapshots or entire backup/release directories. This report records completed work and explicit limits; writing it did not redeploy services, run workflows, send email or change application behavior.

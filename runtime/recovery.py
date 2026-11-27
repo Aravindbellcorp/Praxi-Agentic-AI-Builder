@@ -1,4 +1,5 @@
 """Failure attribution and dependency invalidation on the existing durable run."""
+from shared.operational_logging import logged_operation
 from copy import deepcopy
 import json
 from .service import RuntimeFailure, digest
@@ -194,6 +195,7 @@ class RecoveryService:
             receipts.append(dict(task_id=tid,evidence_sha256=fingerprint,unchanged=same,checked_at=self.runtime.clock()))
         return changed,receipts
 
+    @logged_operation('recovery.resume')
     def resume(self, run_id, auth, *, changed_dependencies=()):
         """Explicit operator resume, same run, same approved revision and budget.
 
@@ -278,6 +280,8 @@ class RecoveryService:
             for key in downstream:
                 if connected and key in run.get('action_instances',{}):run['action_instances'][key]=dict(state='pending',retry_decision='explicit_safe_retry',recovery_attempt=attempt['attempt'])
                 run['node_states'].pop(key,None);run['outputs'].pop(key,None)
+                if changed_dependencies:
+                    run.get('frozen_inputs', {}).pop(key, None)
             for edge in workflow['edges']:
                 if edge['source'] in downstream:run['edge_states'].pop(edge['edge_id'],None)
             if (failure['error_code']=='SEARCH_UNAVAILABLE' and node and node.get('tool_id')=='supplier_web_search'
@@ -301,6 +305,7 @@ def evaluate_run(run, workflow, now):
     records=[c['result'] for c in checkpoints.values()]
     coverage=[r['coverage'] for r in records if r.get('coverage')]
     status=run['status']
+    failed_nodes=[nid for nid,state in run.get('node_states',{}).items() if state=='failed']
     rules=[rule for r in records for e in r.get('source_evidence',[]) for rule in e.get('rule_results',[])]
     # Successful execution is separate from a supported business conclusion.
     evidence_valid=all(c.get('conclusion_ready',False) for c in coverage) if coverage else None
@@ -308,11 +313,12 @@ def evaluate_run(run, workflow, now):
         needed=set(attempt['affected_tasks'])
         attempt['verified_success']=bool(status=='completed' and needed<=set(checkpoints) and
                                         all(checkpoints[t]['result'].get('state')=='completed' for t in needed))
-    return dict(requested_outcome=workflow.get('description',''),achieved_outcome=status,
+    return dict(requested_outcome=workflow.get('description',''),achieved_outcome='partial' if status=='completed' and failed_nodes else status,
+                execution_status=status, failed_step_count=len(failed_nodes),
                 evidence_validity=evidence_valid,business_rule_validity=('evaluated_with_gaps' if evidence_valid is False else 'evaluated') if rules else 'not_evaluated',
                 tool_success_count=sum(len(r.get('tool_results',[])) for r in records)+sum(n['kind']=='tool' and run.get('node_states',{}).get(n['node_id'])=='completed' for n in workflow['nodes']),
                 tool_failure_count=sum(bool(f.get('source_or_tool')) for f in run.get('classified_failures',[])),
-                failure_count=len(run.get('classified_failures',[])),recovery_attempts=len(run.get('recovery_history',[])),
+                failure_count=max(len(failed_nodes),len(run.get('classified_failures',[]))),recovery_attempts=len(run.get('recovery_history',[])),
                 recovery_success=bool(run.get('recovery_history')) and all(a['verified_success'] for a in run['recovery_history']),
                 duration_seconds=max(0,now-run['created_at']),model_usage=deepcopy(run.get('usage',{}).get('workflow',{})),
                 estimated_cost_usd=run.get('usage',{}).get('workflow',{}).get('estimated_cost_usd',0),

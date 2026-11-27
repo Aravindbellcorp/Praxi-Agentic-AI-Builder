@@ -3,6 +3,8 @@
 This module proposes intent and schedules. It never executes provider actions or
 grants authority from a model response. Persistence uses the existing mutation ledger.
 """
+from shared.operational_logging import logged_operation
+from shared.operational_logging import logged_operation
 from runtime.execution_control import controlled_response
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -123,6 +125,7 @@ class OverviewAutomation:
             if row[0] != digest(request): failure('Overview request key was reused.', 'OVERVIEW_CONFLICT', 409)
             return json.loads(row[1])
 
+    @logged_operation('planning.interpret')
     def interpret(self, objective, context):
         from .descriptive_measures import GUIDANCE as DESCRIPTIVE_GUIDANCE
         if context.get('subway_discovery') is None:DESCRIPTIVE_GUIDANCE=''
@@ -406,6 +409,7 @@ class OverviewAutomation:
         return dict(version='overview-intent-v1',state='prepared',request_key=body['request_key'],workspace=deepcopy(auth['subject']),
             intent=route,composition_id=doc['composition_id'],schedule=None,questions=[],limitations=limitations,report_only=True)
 
+    @logged_operation('planning.prepare')
     def prepare_intent(self,auth,body):
         """Persist this bounded stage before compiling, so crash/retry reuses it."""
         key=body['request_key'];objective=body['objective']
@@ -415,6 +419,7 @@ class OverviewAutomation:
         subway=getattr(self.service,'subway_queries',None)
         if subway:
             subway.authorize(auth)
+            subway=subway.for_objective(auth,objective)
             q=None # Existing Subway full-data semantics are authoritative here.
         catalog = None; unavailable = None
         if q:
@@ -514,7 +519,8 @@ class OverviewAutomation:
                 result.update(state='unsupported',business_clarification=True,questions=[str(exc)]);return dict(result=result,intent=None)
             intent['event_subscription']=dict(source=pin,conditions=deepcopy(route['event_selection'].get('conditions',[])),expires_at=now+90*86400,max_occurrences=90)
         if subway:
-            intent.update(subway_selection=deepcopy(selection),knowledge=deepcopy(knowledge))
+            intent.update(subway_selection=deepcopy(selection),knowledge=deepcopy(knowledge),
+                          source_resolution=deepcopy(subway.source_resolution))
             period=route['temporal']['period']
             if period!='none':
                 field=route['temporal']['field_id']
@@ -622,7 +628,10 @@ class OverviewAutomation:
             if tid=='subway_query':
                 from .subway_automation import query_consent
                 schema=query_consent(doc,intent)
-            if c['side_effect']=='read' and tid not in {'workflow_data_query','subway_query','subway_documents'}:
+            if tid=='subway_assess' and doc['binding_context']['validated_context'].get('demo_context'):
+                from .subway_automation import assessment_consent
+                schema=assessment_consent(doc,intent,a)
+            if c['side_effect']=='read' and tid not in {'workflow_data_query','subway_query','subway_documents'} and 'x-praxi-subway-demo-assessment-v1' not in schema:
                 if any(b['kind'] not in {'literal','context','configuration','evidence'} for b in a['bindings']):
                     failure('This recurring read needs a reviewed fixed resource scope before scheduling.', 'OVERVIEW_CLARIFICATION')
                 from .action_bindings import resolve_inputs

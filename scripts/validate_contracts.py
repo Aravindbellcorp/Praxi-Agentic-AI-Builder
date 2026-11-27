@@ -122,6 +122,9 @@ def main() -> None:
     validate_agents()
     validate_tools()
     validate_api_and_control_contracts()
+    invocation=validator(CONTRACTS / 'execution-invocation-v1.json')
+    for boundary in ('request','result'):
+        Draft202012Validator.check_schema(invocation.schema['$defs'][boundary])
     automation=validator(CONTRACTS / 'durable-automation-v1.json')
     assert_valid(automation,EXAMPLES / 'durable-automation-v1.json')
     evaluator=validator(CONTRACTS / 'evaluator-decision-v1.json')

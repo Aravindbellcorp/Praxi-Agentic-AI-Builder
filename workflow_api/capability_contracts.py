@@ -24,31 +24,7 @@ BUSINESS_BINDINGS={
 }
 REVIEW_DEPENDENCIES={'business.compare':['business.read.complaints','business.read.inspection'],'business.assess_warranty':['business.read.warranty'],'business.review_replacement':['business.read.replacement'],'business.review_history':['business.read.history'],'business.review_recurrence':['business.read.recurrence']}
 # These semantics come from existing installed connector contracts, not name guessing.
-EXTERNAL={
- 'mail_send':('mail.send','write','message_id'),
- 'mail_reply':('mail.reply','write','message_id'),
- 'mail_attachment':('mail.attachment','read','schema_and_tool_receipt'),
- 'calendar_discover':('calendar.discover','read','schema_and_tool_receipt'),
- 'mail_profile':('mail.profile','read','schema_and_tool_receipt'),
- 'web_search':('research.search','read','schema_and_tool_receipt'),
- 'read_public_page':('research.fetch','read','schema_and_tool_receipt'),
- 'send_email':('mail.send','write','message_id'),
- 'mail_search':('mail.search','read','schema_and_tool_receipt'),
- 'mail_message':('mail.read','read','schema_and_tool_receipt'),
- 'mail_thread':('mail.thread','read','schema_and_tool_receipt'),
- 'mail_draft':('mail.draft','draft','draft_id'),
- 'calendar_list':('calendar.events','read','schema_and_tool_receipt'),
- 'calendar_create':('calendar.create','write','event_id'),
- 'calendar_update':('calendar.update','write','event_id'),
- 'calendar_cancel':('calendar.cancel','write','cancelled_event'),
- 'read_spreadsheet':('sheet.read','read','schema_and_tool_receipt'),
- 'update_spreadsheet':('sheet.update','write','schema_and_tool_receipt'),
- 'discover_spreadsheet':('sheet.discover','read','spreadsheet_id'),
- 'create_spreadsheet':('sheet.create','write','spreadsheet_id'),
- 'create_spreadsheet_report':('report.publish','write','spreadsheet_id'),
- 'create_spreadsheet_tabs':('sheet.tabs','write','spreadsheet_id'),
- 'upsert_spreadsheet_record':('sheet.upsert','write','schema_and_tool_receipt'),
-}
+from registry.operations import EXTERNAL
 
 
 def contract(cid,operation,purpose,kind='model',task=None,tool_operation=None,effect='none',inputs=None,outputs=None,verify='cited_interpretation',domain='any'):

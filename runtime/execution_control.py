@@ -6,13 +6,74 @@ External submissions interrupted after dispatch require provider reconciliation.
 """
 from contextvars import ContextVar, copy_context
 from queue import Queue, Empty
-from threading import Thread
+from threading import Thread, Lock, BoundedSemaphore
+import logging
+import os
 import time
 
 from .service import RuntimeFailure
 
 _execution_check = ContextVar('runtime_execution_check', default=None)
 model_limits_required = ContextVar('runtime_model_limits_required', default=False)
+invocation_deadline = ContextVar('runtime_invocation_deadline', default=None)
+
+
+class InvocationCapacity:
+    """No waiting queue: unfinished calls retain a slot even after caller timeout.
+
+    This is a per-process bound on synchronous adapter threads, not a promise that
+    Python can terminate an uncooperative SDK or undo a remote submission.
+    """
+    def __init__(self, limit):
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError('Invocation concurrency must be between 1 and 256.')
+        self.limit = limit
+        self.slots = BoundedSemaphore(limit)
+        self.lock = Lock()
+        self.active = set()
+        self.abandoned = set()
+        self.rejected = 0
+        self.closed = False
+
+    def acquire(self):
+        with self.lock:
+            if self.closed or not self.slots.acquire(blocking=False):
+                self.rejected += 1
+                raise RuntimeFailure('PROVIDER_CAPACITY_EXHAUSTED', 'Provider execution capacity is occupied; retry only under the runtime policy.', 503)
+            identity = object()
+            self.active.add(identity)
+            return identity
+
+    def abandon(self, identity):
+        with self.lock:
+            if identity in self.active:self.abandoned.add(identity)
+
+    def settle(self, identity):
+        with self.lock:
+            self.active.discard(identity)
+            self.abandoned.discard(identity)
+            self.slots.release()
+
+    def diagnostics(self):
+        with self.lock:
+            return dict(limit=self.limit, in_flight=len(self.active), outstanding_after_caller_exit=len(self.abandoned),
+                        capacity_exhaustions=self.rejected, queued=0, accepting=not self.closed,
+                        scope='process', remote_termination_supported=False)
+
+    def close(self):
+        with self.lock:self.closed = True
+
+
+_capacity = None
+_capacity_lock = Lock()
+
+
+def invocation_capacity():
+    global _capacity
+    with _capacity_lock:
+        if _capacity is None:
+            _capacity = InvocationCapacity(int(os.getenv('BUILDER_INVOCATION_CONCURRENCY', '32')))
+        return _capacity
 
 
 def check_execution():
@@ -21,30 +82,53 @@ def check_execution():
         check()
 
 
-def guarded_call(check, invoke, *, timeout, timeout_code, cancel=None):
+def guarded_call(check, invoke, *, timeout, timeout_code, cancel=None, capacity=None):
     check()
     if timeout <= 0:
         raise RuntimeFailure(timeout_code, 'The invocation deadline is exhausted.')
+    from shared.operational_logging import log_event
+    log = logging.getLogger(__name__)
+    deadline=time.monotonic()+timeout
+    enclosing=invocation_deadline.get()
+    if enclosing is not None:deadline=min(deadline,enclosing)
+    if deadline<=time.monotonic():raise RuntimeFailure(timeout_code, 'The invocation deadline is exhausted.')
+    capacity = capacity or invocation_capacity()
+    try:
+        identity = capacity.acquire()
+    except RuntimeFailure:
+        log_event(log, 'execution.capacity.exhausted', level=logging.WARNING, status='deferred', error_code='PROVIDER_CAPACITY_EXHAUSTED')
+        raise
     result = Queue(maxsize=1)
     token = _execution_check.set(check)
+    deadline_token=invocation_deadline.set(deadline)
     context = copy_context()
+    invocation_deadline.reset(deadline_token)
     _execution_check.reset(token)
 
     def execute():
         try:
             check_execution()
+            if time.monotonic() >= deadline:
+                raise RuntimeFailure(timeout_code, 'The invocation deadline is exhausted.')
             value = invoke()
             result.put((True, value))
         except BaseException as error:
             result.put((False, error))
+        finally:
+            capacity.settle(identity)
+            log_event(log, 'execution.provider.settled', status='settled', duration_ms=round((time.monotonic()-started)*1000,3))
 
     thread = Thread(target=lambda: context.run(execute), name='runtime-bounded-invocation', daemon=True)
     started = time.monotonic()
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        capacity.settle(identity)
+        raise
     try:
         while True:
             check()
-            remaining = timeout - (time.monotonic() - started)
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RuntimeFailure(timeout_code, 'The invocation deadline is exhausted.')
             try:
@@ -52,10 +136,15 @@ def guarded_call(check, invoke, *, timeout, timeout_code, cancel=None):
             except Empty:
                 continue
             check()
+            if time.monotonic() >= deadline:
+                raise RuntimeFailure(timeout_code, 'The invocation deadline is exhausted.')
             if success:
                 return value
             raise value
-    except BaseException:
+    except BaseException as error:
+        capacity.abandon(identity)
+        log_event(log, 'execution.caller.stopped', status='stopped', error_code=getattr(error,'code','INVOCATION_FAILED'),
+                  duration_ms=round((time.monotonic()-started)*1000,3))
         if cancel is not None:
             try:
                 cancel()
@@ -70,13 +159,15 @@ def controlled_response(client, **arguments):
     """Apply an enclosing operation's durable accounting at a provider boundary."""
     check_execution()
     hook = _provider_request.get()
-    if hook is not None:
-        return hook(lambda options: client.responses.create(**options), arguments)
-    result = client.responses.create(**arguments)
-    check_execution()
-    return result
+    from shared.operational_logging import operation
+    with operation(logging.getLogger(__name__),'model.request'):
+        if hook is not None:
+            return hook(lambda options: client.responses.create(**options), arguments)
+        result = client.responses.create(**arguments)
+        check_execution()
+        return result
 
-policy_resolver = ContextVar('runtime_policy_resolver', default=None)
+from shared.execution_context import policy_resolver
 
 
 def resource_allowed(identifier, kind):
