@@ -1,12 +1,12 @@
 # Praxi stabilization: implementation, deployment and test report
 
-Recorded work date: 27 November 2026. Updated through the Phase 4 deployment and acceptance recorded below. Times in deployment evidence and application logs are UTC.
+Recorded work date: 27 November 2026. Updated through the public-search dependency/UI and timing fixes recorded in sections 23–24. Times in deployment evidence and application logs are UTC.
 
 ## 1. Status and scope
 
-Phase 1 foundation stabilization, Phase 2 unified execution, Phase 3 fault tolerance/recovery/observability and Phase 4 architectural cleanup/release gates were implemented and deployed. Phase 4 acceptance remains qualified as documented in sections 17–22. Two subsequent fixes were deployed to Subway: SQLite writer contention and stale Registry assignment recovery. Genuine read-only workflows completed for Simpsons and Subway. The seven failures recorded during Phase 2 were addressed and their checks passed during Phase 3. Full authenticated browser acceptance, load/soak testing and production external-write qualification remain incomplete.
+Phase 1 foundation stabilization, Phase 2 unified execution, Phase 3 fault tolerance/recovery/observability and Phase 4 architectural cleanup/release gates were implemented and deployed. SQLite writer contention and stale Registry assignment recovery fixes were retained. Subsequent public-search dependency, failure presentation and timing fixes were deployed across the backend variants and frontend as recorded in sections 23–24. The reported Purchasing Exceptions Briefing now completes its assessment, public research and briefing preparation and pauses for approval, with zero external action-effect records. Genuine read-only workflows completed for Simpsons and Subway. The seven failures recorded during Phase 2 were addressed during Phase 3. Full authenticated browser acceptance, load/soak testing and production external-write qualification remain incomplete.
 
-Phase 4 implementation, deployment and acceptance evidence is recorded in sections 17–22. Sections 2–9 retain the Phase 1/2 implementation and historical evidence. Sections 11–14 cover Phase 3 and the subsequent fixes; sections 10, 15 and 16 retain the earlier remaining-work and operational notes. Sections 17–22 supersede them for the latest deployment and acceptance results. Test counts refer to overlapping selections and must not be added together.
+Phase 4 implementation, deployment and acceptance evidence is recorded in sections 17–22. Sections 2–9 retain the Phase 1/2 implementation and historical evidence. Sections 11–14 cover Phase 3 and the subsequent fixes; sections 10, 15 and 16 retain the earlier remaining-work and operational notes. Sections 17–22 retain Phase 4 deployment/acceptance; sections 23–24 supersede them for the latest fixes and operational release. Test counts refer to overlapping selections and must not be added together.
 
 This document consolidates work and tests already performed in this session. It does not declare the entire roadmap complete or treat proposed frontend tests as executed tests. Creating this report did not redeploy or change application behavior. Service states below describe the recorded deployment verification, rather than a new uptime check.
 
@@ -726,3 +726,74 @@ sudo systemctl restart agentic-builder-backend.service agentic-builder-worker.se
 ```
 
 Saved workflows with stale source pins still require an explicitly reviewed replan/new revision through Overview. Source-pin rejection is not bypassed by the Registry assignment refresh. The Simpsons operating-hours meanings remain unresolved; recorded hour-meter and hours-covered fields must not be silently treated as equivalent approved business measures.
+
+
+## 23. Public search availability and failure presentation fix
+
+The Purchasing Exceptions Briefing failed at public web research, before downstream content preparation or delivery. Workflow `cw_ddb48a1007e0bbcd7bc9281b`, revision 1; original run `run_3646c1c3e2dd402fb351d8fc5fa75dc2`; correlation `7a05162f-0a7f-489a-96fd-de82b7509c47`. Its bounded search diagnostics recorded a primary RSS timeout and fallback backend failures. The deployed Python environment could not import `ddgs`: the SDK was listed only in the optional integrations profile and had not been included in the deployed runtime environment. The original run and its exhausted retry history were retained.
+
+The runtime dependency profile now includes public research, with `ddgs`, `primp` and `lxml` pinned through the existing constraints. The release uses an independent Python environment; installation did not modify the preceding release's environment. Local adapter diagnostics and Run readiness reject missing search dependencies before dispatch. The subprocess also reports missing dependencies separately from a transient provider outage. Existing registered authority, approved limits, subprocess cancellation, backend deadlines and bounded read retry controls remain in force. No automatic external-write retry was introduced.
+
+The workflow banner now describes the actual failed stage instead of inferring a delivery failure from the goal. The task inspector groups repeated identical failures while retaining individual durable attempts, and labels completion criteria as required checks rather than passed checks. Technical error details remain available.
+
+Mandatory variant checks exposed two additional inherited differences: the shared runtime lacked current search diagnostics and adaptive read recovery controls, and Simpsons filtered out current backend names. Narrow reconciliations restored those controls while preserving variant lifecycle and business behavior. Two tenant planner-fixture tests are explicitly skipped in the shared variant because it does not contain their source-free planner fixture; runtime search tests still run. No source dataset, business query, approval or approved retry budget was hardcoded or expanded.
+
+Activated **2026-11-27T20:18:14.991613+00:00**, UTC: release `public-search-fix-20261127T194624Z-18603f65e0d4`, source commit `18603f65e0d4254431e307fb0fd380edc2e8792e`, published on `stabilization/public-search-fix-20261127`. All five services passed authenticated readiness. Frontend build ID: `1xsPeHsgtjW_U0skrdnwI`. Ten consistent SQLite backups passed integrity checks; original revisions, tenant/source bindings, action-effect rows and schedule configurations matched the backups before new acceptance work. The served frontend assets matched the candidate, current worker heartbeats were active and all three backends reported the search adapter ready.
+
+| Final release selection | Actual result |
+| --- | --- |
+| Shared backend | 121 passed, 2 skipped, 223 warnings; 512.64 seconds. |
+| Simpsons backend | 124 passed, 223 warnings; 535.85 seconds. |
+| Subway backend | 123 passed, 223 warnings; 405.96 seconds. |
+| Disposable PostgreSQL | 6 passed, 2 warnings for each candidate. |
+| Frontend | 36 tests passed; type checking, focused lint and production build passed. |
+| Architecture, contracts, dependency consistency and all four source reproductions | Passed. |
+
+Selections overlap and are not a unique-test total or a full-suite claim. [Hosted CI for the deployed source commit](https://github.com/Aravindbellcorp/Praxi-Agentic-AI-Builder/actions/runs/46061711153) completed successfully. Initial failing and superseded checks were retained, corrected and rerun; they were not used as activation receipts. The disposable PostgreSQL cluster was stopped after verification; production remains SQLite.
+
+The recorded live backend probe returned two genuine RSS results. Yahoo and Brave returned no results for that probe rather than failing to import the SDK. Public provider failures and empty results remain possible; this repair does not promise uninterrupted search availability or fabricate fallback evidence.
+
+The first post-dependency-fix normal Run was `run_715381259b5c49f691786073515fa3a9`. Its purchasing assessment and two public research tasks completed, with five results each. The final research task still exhausted its approved retries with `SEARCH_UNAVAILABLE`; the run remains failed and had zero external effect records. This was not presented as a successful full-workflow acceptance. Investigation then measured repeated full revision validation at approximately 1.18–1.37 seconds per call under profiling, and identified the additional timing defect corrected in section 24.
+
+A separate public-only Overview prompt requested a supported dataset before preparing an executable plan. No workflow/run was created for that prompt. That planning clarification was retained in `subway-public-search-live.json`; the provider probe is a separate result and does not establish success for that prompt.
+
+Refresh the browser fully and reopen the workflow. Inspect existing active or pending runs first. A historical failed run remains failed; inspect the newly verified run or use the normal Run path for an intentional new run. Review the exact recipient, destination and payload before approving any external action. Authenticated browser acceptance and actual external delivery remain separate outstanding checks.
+
+Evidence for this initial fix is under `.local/public-search-fix-20261127T194624Z/`: `manifest.json`, backend and frontend gate directories, `deployment-result.json`, `database-backups.json`, `state-preservation.json`, `read-only-smoke.json`, `public-build-verification.json`, live verification JSON, correlated log examples and `final-verification.json`. Earlier failed or superseded test artifacts remain historical evidence and were not used for activation. Backups and private service configuration must not be published.
+
+This initial fix installed `~~~~~~~~public-search-fix.conf`; the later timing fix and latest rollback reference are recorded in section 24. At that deployment, removing this override selected Phase 4 code. The newer timing-fix override now takes precedence; use the latest rollback reference in section 24. No database schema or production persistence-engine migration was performed.
+
+
+## 24. Follow-up fix: search response timing under runtime supervision
+
+Live acceptance of the dependency fix exposed a second defect. Full workflow revision validation was being performed concurrently by the owning runtime and the search wait loop. More importantly, the connector checked a backend's attempt deadline after expensive authority validation, so it could discard a response that had actually arrived before that backend deadline. The initial post-fix failed run in section 23 is retained as evidence of this remaining problem.
+
+The search subprocess parent now records the actual response-arrival time before result validation and rejects responses arriving after the backend deadline. A worker/provider cannot choose that timestamp: the parent overwrites it. Fresh authority checks still run immediately before subprocess dispatch and before accepting results. Under the owning runtime's supervision, the inner wait loop uses the runtime's existing continuous checks and cancellation hook instead of compiling/revalidating the same workflow concurrently on every poll. Standalone calls retain their own wait checks. The enclosing invocation/run deadline still includes validation time; approved budgets and Registry timeout caps were not increased.
+
+Five additional regression cases cover supervised versus standalone polling, timely versus late arrival despite expensive validation, rejection of a provider-supplied arrival timestamp, and killing/reaping a subprocess when the supervising authority check rejects execution. Existing cancellation, revocation, stale ownership, approval, retry, receipt and persistence checks remain required.
+
+A controlled public-term probe with real full workflow validation returned three genuine search results in 6.199 seconds; the provider portion took 0.358 seconds. It sent explicitly public test terms, not the saved tenant query. This is a diagnostic observation, not a production load or provider-availability guarantee. Automatic approval review rejected an additional frozen-query probe because its external disclosure was not established; that rejected probe was not executed.
+
+Activated **2026-11-27T20:42:29.452039+00:00**, UTC: release `public-search-timing-fix-20261127T202910Z-a20379779e11`, source commit `a20379779e116587f2d028ea6e3edf92be8f141c`, published on `stabilization/public-search-fix-20261127`. All five services passed authenticated readiness. This release reuses the initial hotfix's unchanged locked Python environment and byte-identical frontend build `1xsPeHsgtjW_U0skrdnwI`; the frontend source and all 320 runtime build files were compared. Frontend tests/type checking/lint/build were not rerun for unchanged frontend source. No dependency installation modified the live predecessor.
+
+| Final timing-fix selection | Actual result |
+| --- | --- |
+| Shared backend | 126 passed, 2 skipped, 223 warnings; 552.65 seconds. |
+| Simpsons backend | 129 passed, 223 warnings; 574.18 seconds. |
+| Subway backend | 128 passed, 223 warnings; 405.06 seconds. |
+| Disposable PostgreSQL | 6 passed, 2 warnings for each candidate. |
+| Architecture, contracts, dependency consistency, source reproduction | Passed for all candidates. |
+
+The two shared fixture skips have the same explicit reason described in section 23. Selections overlap and are not a full-repository test claim. [Hosted CI for this deployed source](https://github.com/Aravindbellcorp/Praxi-Agentic-AI-Builder/actions/runs/46064138569) completed successfully. The disposable cluster was stopped afterward. Ten consistent SQLite backups passed integrity checks; postactivation preservation and health checks are recorded with the live acceptance below.
+
+Latest evidence directory: `.local/public-search-timing-fix-20261127T202910Z/`. Its manifest, source reproductions, backend gate receipts, `frontend-artifact-reuse.json`, backup/preservation records, authenticated smoke checks, served-build verification, `reported-workflow-verification.json`, `reported-workflow-search-evidence.json`, correlated log examples and `final-verification.json` distinguish the actual checks. Earlier failed attempts remain in the preceding release evidence. Selected superseded shared-database backup files were retained with lossless gzip compression to recover deployment storage; decompressed SHA-256 values were verified before removing the uncompressed duplicates. Each has a `compressed-backup-manifest.json` beside it. Decompress the indexed file before using a historical backup path; current databases and the latest backup set were retained.
+
+The exact reported workflow `cw_ddb48a1007e0bbcd7bc9281b`, revision 1, was compiled and started through the normal authenticated API. Before execution, verification checked that all three external-write actions had immediate approval gates. The fresh run is `run_97eea2506ab3402aacff106a60a5dc65`, correlation `search_fix_existing_5cd376617a53faf0df0456ee`. It completed the assessment, all three public research tasks and `prepare_briefing_artifacts`, then reached **`paused_for_approval`** at `approve_publish_briefing_spreadsheet`.
+
+Each public research task returned **five real results**. All six recorded agent/tool invocation contracts completed on their first attempt and retained measured timing. The run had no error code and **zero external action-effect records**. No spreadsheet, email or Calendar approval was submitted. Approval-gated publishing/delivery was not executed or qualified. The original reported run and the intermediate dependency-fix run remain failed in durable history; neither was rewritten or had its retry counter reset.
+
+Before this new acceptance Run, all original revision, tenant/source-binding and action-effect rows matched the ten preactivation backups, and schedule configurations remained equal. Authenticated APIs, active worker heartbeats, tenant rejection checks, private operational logs, served frontend assets and final source/build/service metadata checks passed. The preceding public-only prompt's dataset clarification remains a separate planning limitation; this acceptance used the existing authorized business workflow.
+
+The latest override is `~~~~~~~~~public-search-timing-fix.conf`. Inspect current service drop-ins before rollback. Removing only this override from the five services, reloading systemd and restarting those services selects the initial dependency/UI fix in section 23, with current databases retained. The older Phase 4 rollback commands are historical and do not remove these newer overrides. No schema or production persistence migration was performed.
+
+Operational logs can be discovered through the active service WorkingDirectory/PID as in section 22. Fully reload the browser, reopen Purchasing Exceptions Briefing and inspect the latest run before intentionally starting another. Historical failed runs remain failed. Completion of research/report preparation or a pending action approval is not proof of email, Calendar or spreadsheet delivery. Authenticated browser acceptance, provider-specific external-write qualification and the previously recorded roadmap/dependency limitations remain outstanding.

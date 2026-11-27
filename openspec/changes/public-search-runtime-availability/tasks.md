@@ -1,4 +1,6 @@
 - [x] Inspect actual failed run and deployed SDK availability.
 - [x] Implement dependency profile, readiness and accurate failure presentation.
-- [ ] Verify focused backend/frontend checks and genuine public search.
-- [ ] Deploy isolated release, preserve state and approvals, verify live diagnostics.
+- [x] Verify focused backend/frontend checks and genuine public search.
+- [x] Deploy isolated release, preserve state and approvals, verify live diagnostics.
+- [x] Profile the remaining timing failure, add arrival/cancellation regressions, rerun all backend gates and deploy the isolated correction.
+- [x] Verify the reported normal Run completes all three public searches and briefing preparation, pauses for approval and records zero external effects.
