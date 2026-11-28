@@ -87,7 +87,7 @@ def test_generated_sheets_agent_gets_240_and_plan_sizes_its_tasks(connected):
  doc=f.c.prepare_actions(f.x.a,body)
  sheet=next(a for a in doc['action_plan']['actions'] if a['action_id']=='sheet')
  assert sheet['budget']['timeout_seconds']==240
- assert doc['action_plan']['constraints']['max_seconds']==510
+ assert doc['action_plan']['constraints']['max_seconds']==sum(a['budget']['timeout_seconds'] for a in doc['action_plan']['actions'])+30
  assert f.connectors['extension_sheets_create_report'].timeout==120
 
 

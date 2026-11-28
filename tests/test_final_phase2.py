@@ -46,7 +46,7 @@ def test_local_otlp_delivery_measures_real_interval():
         observer,health=configured_observer({'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT':f'http://127.0.0.1:{server.server_port}/v1/traces'})
         assert observer is not None and health['state']=='ready'
         observer.export(dict(event_id='evt_controlled',run_id='run_controlled',workflow_id='wf_controlled',workflow_version=1,
-            source='runtime',event_type='execution.result',details=dict(started_at=100,ended_at=102.5,invocation_id='inv_controlled',parent_invocation_id='parent_controlled',correlation_id='corr_controlled')))
+            source='runtime',event_type='execution.result',details=dict(started_at=100,ended_at=102.5,invocation_id='inv_controlled',parent_invocation_id='parent_controlled',correlation_id='corr_controlled',executor='tool',registered_id='controlled_tool',provider_id='controlled_provider')))
         observer.export(dict(event_id='evt_parent',run_id='run_controlled',workflow_id='wf_controlled',workflow_version=1,
             source='runtime',event_type='execution.result',details=dict(started_at=99,ended_at=103,invocation_id='parent_controlled')))
         observer.export(dict(event_id='evt_run',run_id='run_controlled',workflow_id='wf_controlled',workflow_version=1,
@@ -61,6 +61,8 @@ def test_local_otlp_delivery_measures_real_interval():
         assert span.parent_span_id==spans[1].span_id
         assert spans[1].parent_span_id==spans[2].span_id
         assert span.end_time_unix_nano-span.start_time_unix_nano==2_500_000_000
+        assert any(a.key=='provider_id' and a.value.string_value=='controlled_provider' for a in span.attributes)
+        assert any(a.key=='registered_id' and a.value.string_value=='controlled_tool' for a in span.attributes)
         assert any(a.key=='correlation_id' and a.value.string_value=='corr_controlled' for a in span.attributes)
     finally:
         shutdown_observer(observer)

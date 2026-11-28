@@ -7315,13 +7315,21 @@ diff --git a/tests/test_google_tools.py b/tests/test_google_tools.py
          # Stop only legacy credential mocks: selected execution must obtain real fixture-stored OAuth credentials.
          case.patches[1].stop();case.patches[2].stop()
          client=tmp_path/'google-client.json';key=tmp_path/'google-key'
-@@ -228,8 +228,9 @@
+@@ -228,16 +228,9 @@
              case.call('validate_workflow',case.ref);case.call('approve_workflow',{**case.ref,'action':'approve'});case.call('approve_workflow',{**case.ref,'action':'publish'})
              case.service.lifecycle.activate({'request_id':'activate','idempotency_key':'selected_activate','payload':{**case.ref,'triggers':[]}},case.auth)
              run=case.call('execute_workflow',{**case.ref,'inputs':{}})['run']
+-            import time
+-            from runtime.worker import RuntimeWorker
+-            deadline=time.monotonic()+15
+-            worker=next(w for w in case.app.state.live_workers if isinstance(w,RuntimeWorker))
+-            while run['status'] in ('queued','running') and time.monotonic()<deadline:
+-                worker.drain()
+-                run=case.call('get_run',{'run_id':run['run_id']})['run']
 +            if run['status']=='queued':run=case.service.runtime_runner.advance(run['run_id'],case.auth)
              assert run['status']=='completed',run
 -            state=case.procurement.status('local-workspace',case.plan['project_id'])
+-            if state['phase']=='INGESTING':state=case.advance()
 +            state=case.advance()  # Drain queued children before checking their actual receipts.
              ingestion=state['actions']['ingestion']
              events=case.service.runtime_runner.runtime.events(ingestion['run_id'],case.auth)['items']
@@ -12947,6 +12955,18 @@ new file mode 100644
 +    before=_validated_schema_json.cache_info()
 +    validate_json_schema({'type':'string','description':'x'*70000})
 +    assert _validated_schema_json.cache_info()==before
+diff --git a/tests/test_sheet_recovery.py b/tests/test_sheet_recovery.py
+--- a/tests/test_sheet_recovery.py
++++ b/tests/test_sheet_recovery.py
+@@ -87,7 +87,7 @@
+  doc=f.c.prepare_actions(f.x.a,body)
+  sheet=next(a for a in doc['action_plan']['actions'] if a['action_id']=='sheet')
+  assert sheet['budget']['timeout_seconds']==240
+- assert doc['action_plan']['constraints']['max_seconds']==sum(a['budget']['timeout_seconds'] for a in doc['action_plan']['actions'])+30
++ assert doc['action_plan']['constraints']['max_seconds']==510
+  assert f.connectors['extension_sheets_create_report'].timeout==120
+ 
+ 
 diff --git a/tests/test_simpsons_query_intent.py b/tests/test_simpsons_query_intent.py
 deleted file mode 100644
 --- a/tests/test_simpsons_query_intent.py

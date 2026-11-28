@@ -48,35 +48,6 @@ diff --git a/connector_extension/google.py b/connector_extension/google.py
              {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'Content-Type': 'application/json'},
 -            body, timeout=min(120, remaining))
 +            body, timeout=min(30, remaining))
-diff --git a/connector_extension/sheet_creation.py b/connector_extension/sheet_creation.py
---- a/connector_extension/sheet_creation.py
-+++ b/connector_extension/sheet_creation.py
-@@ -60,12 +60,6 @@
-         with database_connection(self.path,database_url=self.database_url) as db:
-             db.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?)',
-                        (namespace[0], project, marker, identifier, namespace[1], namespace[2]))
--
--    def observed(self, namespace, project, marker):
--        with database_connection(self.path,write=False,database_url=self.database_url) as db:
--            row=db.execute('SELECT spreadsheet FROM observations WHERE workspace=? AND project=? AND marker=? AND workflow=? AND revision=?',
--                (namespace[0],project,marker,namespace[1],namespace[2])).fetchone()
--        return row[0] if row else None
- 
-     def remember(self, namespace, receipt):
-         with database_connection(self.path,database_url=self.database_url) as db:
-@@ -267,12 +261,6 @@
-         self.resources.remember(self.namespace, result)
-         return result
- 
--    def pending_identity(self, inputs, effect_id=None):
--        bound=self.for_action(effect_id) if effect_id is not None and hasattr(self,'for_action') else self
--        value=bound.manifest(inputs);key,old=bound.journal_row(value)
--        if not old:return None
--        return bound.resources.observed(bound.namespace,value['project_id'],bound.marker(value))
--
-     def reconcile(self, inputs, identifier):
-         """Operator-only read verification; no provider mutation or blind retry."""
-         value = self.manifest(inputs); key, old = self.journal_row(value)
 diff --git a/ontology/subway/demo-business-definitions-v1.json b/ontology/subway/demo-business-definitions-v1.json
 --- a/ontology/subway/demo-business-definitions-v1.json
 +++ b/ontology/subway/demo-business-definitions-v1.json
@@ -10129,7 +10100,7 @@ diff --git a/runtime/service.py b/runtime/service.py
                         inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
                         created_at=self.clock(), correlation_id=current_log_context().get('correlation_id') or 'corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                         request_id=request['request_id'], release_bound=allow_superseded)
-@@ -514,26 +491,6 @@
+@@ -517,26 +494,6 @@
                  search_diagnostic.update(timeout_boundary='connector',final_reason='connector_deadline' if search_diagnostic.snapshot()['attempts'] else 'connector_deadline_before_backend')
                  failure.provider_diagnostic=search_diagnostic.snapshot()
                  raise failure from None
@@ -10156,7 +10127,7 @@ diff --git a/runtime/service.py b/runtime/service.py
              if error.code == 'OPERATION_NOT_AUTHORIZED':
                  self._record_revoked_invocation(run_id, auth, worker, claim_token)
              # Preserve unknown external outcomes even after cancellation fenced the worker.
-@@ -554,13 +511,6 @@
+@@ -557,13 +514,6 @@
              retry_reserver.reset(retry_marker)
              policy_resolver.reset(policy_marker)
              model_limits_required.reset(marker)
@@ -10170,7 +10141,7 @@ diff --git a/runtime/service.py b/runtime/service.py
  
      def owns_execution(self, run, worker):
          """An owner token is executable authority only while its lease is live."""
-@@ -571,10 +521,9 @@
+@@ -574,10 +524,9 @@
          now = self.clock()
          policy = self.governance.effective(run)
          limit = min(workflow['execution_policy']['limits']['timeout_seconds'], policy['limits'].get('timeout_seconds', float('inf')))
@@ -10183,7 +10154,7 @@ diff --git a/runtime/service.py b/runtime/service.py
              raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
  
      def load(self, db, run_id, auth, permission='runs.view'):
-@@ -616,16 +565,11 @@
+@@ -619,16 +568,11 @@
      def transition(self, db, run, target):
          if target not in TRANSITIONS[run['status']]:
              raise RuntimeFailure('INVALID_RUN_TRANSITION', 'The requested run transition is not legal.')
@@ -10200,97 +10171,6 @@ diff --git a/runtime/service.py b/runtime/service.py
          if target in {'completed','failed','blocked','cancelled','rejected'}:
              from .recovery import evaluate_run
              workflow = self.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
-diff --git a/runtime/sheet_recovery.py b/runtime/sheet_recovery.py
-deleted file mode 100644
---- a/runtime/sheet_recovery.py
-+++ /dev/null
-@@ -1,86 +0,0 @@
--"""Verify a journaled Sheets creation using reads, then continue the same pinned run."""
--from copy import deepcopy
--import json
--from jsonschema import Draft202012Validator
--from .service import RuntimeFailure, digest
--from .execution_control import guarded_call
--
--SHEETS={'extension_sheets_create','extension_sheets_create_report','extension_sheets_add_tabs'}
--
--
--def reconcile(runner, run_id, auth):
--    rt=runner.runtime
--    with rt.store.transaction(write=False) as db:
--        snapshot=rt.load(db,run_id,auth,'workflow.execute')
--        if snapshot['subject_id']!=auth['subject']['subject_id']:
--            raise RuntimeFailure('SUBJECT_MISMATCH','Only the execution owner can recover this action.',403)
--        if snapshot.get('sheet_reconciliation'):
--            resumed=snapshot['sheet_reconciliation']['resumed']
--            return dict(run=rt.public(snapshot),resumed=resumed,reason='Existing verified receipt retained.' if resumed else 'Sheet verified; original execution limits still prevent continuation.')
--        if snapshot['status'] not in {'failed','blocked'} or snapshot.get('lease_until',0)>rt.clock():
--            raise RuntimeFailure('RECOVERY_STATE','Wait for the original execution to stop before verifying its Sheet.')
--        workflow,grants=rt.execution_revision(db,snapshot,auth)
--    nid=snapshot.get('current_node_id')
--    node=next((n for n in workflow['nodes'] if n['node_id']==nid and n.get('tool_id') in SHEETS),None)
--    if not node or snapshot.get('error_code') not in {'ACTION_EFFECT_UNVERIFIED','UNKNOWN_INVOCATION_RESULT'}:
--        raise RuntimeFailure('RECOVERY_UNSUPPORTED','This run has no eligible uncertain Sheets action.')
--    item=snapshot.get('action_instances',{}).get(nid,{})
--    if item.get('external_effect_status')!='requires_reconciliation':
--        raise RuntimeFailure('RECOVERY_STATE','This action does not require reconciliation.')
--    connector,grant,agent,params,_=runner.prepare_tool(snapshot,workflow,grants,node,auth)
--    if digest(params)!=item.get('input_fingerprint'):
--        raise RuntimeFailure('APPROVAL_ACTION_MISMATCH','The original reviewed Sheet input changed.',403)
--    reference=run_id+':'+nid
--    identifier=connector.pending_identity(params,reference)
--    if not identifier:
--        raise RuntimeFailure('RECOVERY_RECONCILIATION_REQUIRED','Google has not returned a journaled Sheet ID. Verify the provider outcome manually; do not create another Sheet.')
--    action_key=digest(dict(tool_id=node['tool_id'],params=params,workflow_digest=snapshot['workflow_digest']))
--    def check():
--        current_auth=auth
--        if authenticate:=getattr(rt,'authenticate_current',None):
--            current_auth=authenticate(auth['subject']['workspace_id'],auth['subject']['subject_id'])
--            if current_auth is None or current_auth['subject']!=auth['subject']:
--                raise RuntimeFailure('OPERATION_NOT_AUTHORIZED','Recovery authority was revoked.',403)
--        with rt.store.transaction(write=False) as db:
--            current=rt.load(db,run_id,current_auth,'workflow.execute')
--            if digest(current)!=digest(snapshot):
--                raise RuntimeFailure('RECOVERY_CONFLICT','Run state changed. Refresh before continuing.')
--            pinned,current_grants=rt.execution_revision(db,current,current_auth)
--            # Current Registry, account, governance and exact-action authority remain mandatory.
--            runner.prepare_tool(current,pinned,current_grants,node,current_auth)
--    output=guarded_call(check,lambda:connector.reconcile(params,identifier,effect_id=reference)
--        if node['tool_id']=='extension_sheets_create_report' else connector.reconcile(params,identifier),
--        timeout=min(120,connector.timeout),timeout_code='SHEET_VERIFICATION_TIMEOUT')
--    if list(Draft202012Validator(grant['output_schema']).iter_errors(output)):
--        raise RuntimeFailure('ACTION_RECEIPT_INVALID','The reconciled Sheet receipt is invalid.')
--    check()
--    with rt.store.transaction() as db:
--        run=rt.load(db,run_id,auth,'workflow.execute')
--        if digest(run)!=digest(snapshot):raise RuntimeFailure('RECOVERY_CONFLICT','Run state changed during verification.')
--        effect=db.execute('SELECT state,reference FROM runtime_action_effects WHERE workspace=? AND run_id=? AND action_key=?',
--            (run['workspace_id'],run_id,action_key)).fetchone()
--        if not effect or effect[1]!=reference:
--            raise RuntimeFailure('ACTION_RECEIPT_INVALID','The original runtime write intent is missing.')
--        db.execute('UPDATE runtime_action_effects SET state=?,document=? WHERE workspace=? AND run_id=? AND action_key=?',
--            ('completed',json.dumps(dict(output=output,output_sha256=digest(output))),run['workspace_id'],run_id,action_key))
--        run['uncertain_effects']=[e for e in run.get('uncertain_effects',[]) if e.get('effect_reference')!=reference]
--        resumed=True;reason='Sheet verified. Remaining tasks will continue with their existing approvals.'
--        try:
--            rt.check_deadlines(run,workflow)
--            rt.governance.check_run(db,run,workflow)
--        except RuntimeFailure as error:
--            resumed=False;reason='Sheet verified; the original execution budget or policy prevents continuation: '+error.code
--        runner.finish_node(db,run,workflow,node,deepcopy(output),evidence={'reconciled':True})
--        action=run['action_instances'][nid]
--        for key in ('error_code','verification_error_code','retry_decision'):action.pop(key,None)
--        action['verification_state']='verified'
--        run['sheet_reconciliation']=dict(node_id=nid,spreadsheet_id=identifier,verified_at=rt.clock(),resumed=resumed)
--        if resumed:
--            from .timing import transition
--            transition(run,'queued',rt.clock())
--            run['status']='queued'
--            for key in ('error_code','finished_at','outcome_evaluation','worker','lease_until'):run.pop(key,None)
--            run['classified_failures']=[f for f in run.get('classified_failures',[]) if f.get('affected_task')!=nid]
--        rt.event(db,run,'action.reconciled',dict(node_id=nid,spreadsheet_id=identifier,resumed=resumed,provider_writes=0))
--        rt.save(db,run)
--        return dict(run=rt.public(run),resumed=resumed,reason=reason)
 diff --git a/scripts/build_subway_procurement_knowledge.py b/scripts/build_subway_procurement_knowledge.py
 deleted file mode 100644
 --- a/scripts/build_subway_procurement_knowledge.py
@@ -18124,6 +18004,26 @@ deleted file mode 100644
 -  a=original(*args,**kw);a['budget'].update(max_llm_calls=0,max_tool_calls=1 if a['capability_id']=='content.prepare' else 0);return a
 - monkeypatch.setattr(journey,'action',malformed)
 - journey.test_persistent_demo_overview_assessment_report_and_reviewed_occurrence(subway,monkeypatch,True,True)
+diff --git a/tests/test_google_tools.py b/tests/test_google_tools.py
+--- a/tests/test_google_tools.py
++++ b/tests/test_google_tools.py
+@@ -228,16 +228,8 @@
+             case.call('validate_workflow',case.ref);case.call('approve_workflow',{**case.ref,'action':'approve'});case.call('approve_workflow',{**case.ref,'action':'publish'})
+             case.service.lifecycle.activate({'request_id':'activate','idempotency_key':'selected_activate','payload':{**case.ref,'triggers':[]}},case.auth)
+             run=case.call('execute_workflow',{**case.ref,'inputs':{}})['run']
+-            import time
+-            from runtime.worker import RuntimeWorker
+-            deadline=time.monotonic()+15
+-            worker=next(w for w in case.app.state.live_workers if isinstance(w,RuntimeWorker))
+-            while run['status'] in ('queued','running') and time.monotonic()<deadline:
+-                worker.drain()
+-                run=case.call('get_run',{'run_id':run['run_id']})['run']
+             assert run['status']=='completed',run
+             state=case.procurement.status('local-workspace',case.plan['project_id'])
+-            if state['phase']=='INGESTING':state=case.advance()
+             ingestion=state['actions']['ingestion']
+             events=case.service.runtime_runner.runtime.events(ingestion['run_id'],case.auth)['items']
+             provenance=[e['details']['google_connection'] for e in events if e['event_type']=='node.started' and 'google_connection' in e['details']]
 diff --git a/tests/test_mapping_repairs.py b/tests/test_mapping_repairs.py
 deleted file mode 100644
 --- a/tests/test_mapping_repairs.py
@@ -24512,7 +24412,7 @@ deleted file mode 100644
 - doc=f.c.prepare_actions(f.x.a,body)
 - sheet=next(a for a in doc['action_plan']['actions'] if a['action_id']=='sheet')
 - assert sheet['budget']['timeout_seconds']==240
-- assert doc['action_plan']['constraints']['max_seconds']==510
+- assert doc['action_plan']['constraints']['max_seconds']==sum(a['budget']['timeout_seconds'] for a in doc['action_plan']['actions'])+30
 - assert f.connectors['extension_sheets_create_report'].timeout==120
 -
 -

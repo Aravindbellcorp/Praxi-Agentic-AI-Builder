@@ -228,8 +228,16 @@ def test_selected_account_flows_through_native_procurement_and_tracking(tmp_path
             case.call('validate_workflow',case.ref);case.call('approve_workflow',{**case.ref,'action':'approve'});case.call('approve_workflow',{**case.ref,'action':'publish'})
             case.service.lifecycle.activate({'request_id':'activate','idempotency_key':'selected_activate','payload':{**case.ref,'triggers':[]}},case.auth)
             run=case.call('execute_workflow',{**case.ref,'inputs':{}})['run']
+            import time
+            from runtime.worker import RuntimeWorker
+            deadline=time.monotonic()+15
+            worker=next(w for w in case.app.state.live_workers if isinstance(w,RuntimeWorker))
+            while run['status'] in ('queued','running') and time.monotonic()<deadline:
+                worker.drain()
+                run=case.call('get_run',{'run_id':run['run_id']})['run']
             assert run['status']=='completed',run
             state=case.procurement.status('local-workspace',case.plan['project_id'])
+            if state['phase']=='INGESTING':state=case.advance()
             ingestion=state['actions']['ingestion']
             events=case.service.runtime_runner.runtime.events(ingestion['run_id'],case.auth)['items']
             provenance=[e['details']['google_connection'] for e in events if e['event_type']=='node.started' and 'google_connection' in e['details']]

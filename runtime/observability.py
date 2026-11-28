@@ -10,7 +10,7 @@ _span_identity = ContextVar("telemetry_span_identity", default=None)
 def identity_number(value, size):
     return int.from_bytes(hashlib.sha256(value.encode()).digest()[:size], "big") or 1
 
-SAFE_DETAILS = {'status', 'node_id', 'outcome', 'approval_id', 'error_code', 'correlation_id', 'trace_reference'}
+SAFE_DETAILS = {'status', 'node_id', 'outcome', 'approval_id', 'error_code', 'correlation_id', 'trace_reference', 'executor', 'registered_id', 'registered_version', 'provider_id', 'model_id'}
 
 
 class OpenTelemetryObserver:
