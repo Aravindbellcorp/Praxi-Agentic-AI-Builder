@@ -20,6 +20,11 @@ class RuntimeBindings:
         return getattr(import_module(module), attribute)
 
     @staticmethod
+    def delegation_policy(workflow, master, children):
+        from .delegation_policy import policy
+        return policy(workflow, master, children)
+
+    @staticmethod
     def requires_automation_check(connector, node):
         return (connector.external_write or getattr(connector, 'durable_query', False)
                 or node.get('tool_id') in {'subway_query', 'subway_documents'})

@@ -16,6 +16,22 @@ from runtime.graph import GraphRunner
 
 
 def setup_query(f,queries,typed_query=None,expected_rows=None):
+    # Production queries and their parent runtime share one isolated store.
+    # Preserve the complete source metadata (including generation and reviews).
+    if queries.store is not f.general.store:
+        from workflow_api.data_sources import DataSources
+        manager = DataSources(f.general.store, queries.manager.env, adapter=queries.manager.adapter)
+        with queries.store.transaction(write=False) as source:
+            tables = source.execute("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'data_source_%' OR name LIKE 'data_relationship_%')").fetchall()
+            with f.general.store.transaction() as target:
+                for (table,) in tables:
+                    assert table.replace('_', '').isalnum()
+                    rows = source.execute('SELECT * FROM "'+table+'"').fetchall()
+                    if rows:
+                        target.executemany('INSERT OR REPLACE INTO "'+table+'" VALUES ('+','.join('?' for _ in rows[0])+')', rows)
+        manager.relationships.request(f.x.a)
+        assert manager.relationships.tick()
+        queries.__init__(manager, queries.planner, queries.reader)
     jobs=DataQueryJobs(queries,lambda w,o:f.x.a if (w,o)==('one','alice') else None)
     install(f.general,queries,jobs,f.x.a)
     f.connectors['workflow_data_query']=f.general.workflow_queries
@@ -25,7 +41,8 @@ def setup_query(f,queries,typed_query=None,expected_rows=None):
     read=action('read','tool.workflow_data_query',[bind('output','query',action='query_plan',path=['query'])],['query_plan'])
     base['actions'][:1]=[prepare,read]
     seen=[]
-    f.general.planner.provider=SimpleNamespace(plan_actions=lambda goal,ctx:(seen.append(deepcopy(ctx)) or base))
+    f.general.planner.provider=SimpleNamespace(plan_actions=lambda goal,ctx:(seen.append(deepcopy(ctx)) or base),
+        review_requirements=lambda goal,projection:dict(issues=[],covered_requirements=[goal]))
     model_inputs=[]
     def factory(definition):
         def transport(messages,cap,timeout):

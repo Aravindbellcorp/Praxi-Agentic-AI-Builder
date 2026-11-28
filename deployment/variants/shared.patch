@@ -1,3 +1,4 @@
+diff --git a/connector_extension/catalog.py b/connector_extension/catalog.py
 --- a/connector_extension/catalog.py
 +++ b/connector_extension/catalog.py
 @@ -35,7 +35,7 @@
@@ -18,6 +19,7 @@
                      retry_policy={'max_retries': 0, 'retryable_errors': []})
          # The reused adapter remains bound to its original accepted tool ID.
          if name == 'google-sheets-read.json':
+diff --git a/connector_extension/common.py b/connector_extension/common.py
 --- a/connector_extension/common.py
 +++ b/connector_extension/common.py
 @@ -37,7 +37,7 @@
@@ -37,6 +39,7 @@
          self.external_write = bool(definition['approval_required'])
          self.namespace = None
  
+diff --git a/connector_extension/google.py b/connector_extension/google.py
 --- a/connector_extension/google.py
 +++ b/connector_extension/google.py
 @@ -62,4 +62,4 @@
@@ -45,6 +48,7 @@
              {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'Content-Type': 'application/json'},
 -            body, timeout=min(120, remaining))
 +            body, timeout=min(30, remaining))
+diff --git a/connector_extension/sheet_creation.py b/connector_extension/sheet_creation.py
 --- a/connector_extension/sheet_creation.py
 +++ b/connector_extension/sheet_creation.py
 @@ -60,12 +60,6 @@
@@ -73,6 +77,7 @@
      def reconcile(self, inputs, identifier):
          """Operator-only read verification; no provider mutation or blind retry."""
          value = self.manifest(inputs); key, old = self.journal_row(value)
+diff --git a/ontology/subway/demo-business-definitions-v1.json b/ontology/subway/demo-business-definitions-v1.json
 --- a/ontology/subway/demo-business-definitions-v1.json
 +++ b/ontology/subway/demo-business-definitions-v1.json
 @@ -1,6 +1,6 @@
@@ -92,6 +97,8 @@
        "evidence_required": ["approval record identity", "raw status", "parent record when a parent conclusion is requested"]
      },
      {
+diff --git a/ontology/subway/procurement-knowledge-v1.json b/ontology/subway/procurement-knowledge-v1.json
+deleted file mode 100644
 --- a/ontology/subway/procurement-knowledge-v1.json
 +++ /dev/null
 @@ -1,8972 +0,0 @@
@@ -9067,6 +9074,8 @@
 -  },
 -  "sha256": "a37e230f5f9637d5eaa858d3ef5b7831d41cfc6eb1e9102931b7b2173ae01f00"
 -}
+diff --git a/ontology/subway/procurement-source-observations-v1.json b/ontology/subway/procurement-source-observations-v1.json
+deleted file mode 100644
 --- a/ontology/subway/procurement-source-observations-v1.json
 +++ /dev/null
 @@ -1,198 +0,0 @@
@@ -9267,8 +9276,7 @@
 -    }
 -  },
 -  "pr_approval_records": 0
--}
-\ No newline at end of file
+-}diff --git a/registry/service.py b/registry/service.py
 --- a/registry/service.py
 +++ b/registry/service.py
 @@ -5,7 +5,6 @@
@@ -9362,6 +9370,8 @@
  
      def handle(self, request, auth):
          """Accepted discovery request envelope; auth is a separate trusted input."""
+diff --git a/requirements-data-sources.txt b/requirements-data-sources.txt
+deleted file mode 100644
 --- a/requirements-data-sources.txt
 +++ /dev/null
 @@ -1,5 +0,0 @@
@@ -9370,17 +9380,23 @@
 -dnspython>=2.6,<3
 -psycopg[binary]>=3.2,<4
 -cryptography>=43
+diff --git a/requirements-google-connections.txt b/requirements-google-connections.txt
+deleted file mode 100644
 --- a/requirements-google-connections.txt
 +++ /dev/null
 @@ -1,3 +0,0 @@
 --r requirements.txt
 -cryptography>=43,<47
 -google-auth[requests]>=2.35,<3
+diff --git a/requirements-postgres.txt b/requirements-postgres.txt
+deleted file mode 100644
 --- a/requirements-postgres.txt
 +++ /dev/null
 @@ -1,2 +0,0 @@
 --r requirements.txt
 -psycopg[binary]>=3.2,<4
+diff --git a/requirements.txt b/requirements.txt
+deleted file mode 100644
 --- a/requirements.txt
 +++ /dev/null
 @@ -1,8 +0,0 @@
@@ -9392,6 +9408,8 @@
 -# Deterministic business-ontology compilation and offline SHACL validation.
 -rdflib==7.6.0
 -pyshacl==0.40.2
+diff --git a/runtime/content_links.py b/runtime/content_links.py
+deleted file mode 100644
 --- a/runtime/content_links.py
 +++ /dev/null
 @@ -1,55 +0,0 @@
@@ -9450,6 +9468,7 @@
 -    for key in ('summary','body','description','subject','title','findings','tabs','assumptions'):
 -        if key in output:output[key]=walk(output[key])
 -    return not TOKEN.search(str(output))
+diff --git a/runtime/governance.py b/runtime/governance.py
 --- a/runtime/governance.py
 +++ b/runtime/governance.py
 @@ -118,19 +118,17 @@
@@ -9477,6 +9496,7 @@
          result = min(values)
          if not math.isfinite(result):
              raise RuntimeFailure('INVALID_POLICY', 'Invocation duration must be finite.')
+diff --git a/runtime/graph.py b/runtime/graph.py
 --- a/runtime/graph.py
 +++ b/runtime/graph.py
 @@ -10,7 +10,6 @@
@@ -9530,7 +9550,7 @@
          run.get('query_waits',{}).pop(node_id,None)
          action_completed = self.runtime.workflows.runtime_hooks.execution_actions__completed
          if error_code:
-@@ -175,18 +165,12 @@
+@@ -183,18 +173,12 @@
              selected = (edge.get('outcome') != error_outcome or error_outcome is None) if outcome is None else edge.get('outcome') == outcome
              run['edge_states'][edge['edge_id']] = 'selected' if selected else 'skipped'
          self.runtime.event(db, run, 'node.failed' if error_code else 'node.completed', {**({'error_code': error_code, 'status': 'failed'} if error_code else {}), 'node_id': node_id, 'invocation_id': run.get('node_invocations', {}).get(node_id), 'output': snapshot(output), 'selected_edges': [e['edge_id'] for e in edges if run['edge_states'][e['edge_id']] == 'selected'], 'next_nodes': [e['target'] for e in edges if run['edge_states'][e['edge_id']] == 'selected'], **({'outcome': outcome} if outcome is not None else {}), **(evidence or {})})
@@ -9550,7 +9570,7 @@
              # Adaptive ordering is a hint only; the case-owned guard revalidates authority.
              preferred=run.get('adaptive_next_action') if workflow.get('metadata',{}).get('adaptive_control') else None
              if preferred:
-@@ -216,8 +200,6 @@
+@@ -224,8 +208,6 @@
              blocked = True
          run['error_code'] = code
          node_id = run.get('current_node_id')
@@ -9559,7 +9579,7 @@
          from .recovery import classify,node_external_write
          workflow = self.runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
          node = next((n for n in workflow['nodes'] if n['node_id'] == node_id), {})
-@@ -279,7 +261,7 @@
+@@ -313,7 +295,7 @@
              return deepcopy(frozen['payload'])
          if workflow is not None:
              from .action_plans import params as connected_params  # Compatibility for public static callers.
@@ -9568,7 +9588,7 @@
              if resolved is not None:return resolved
          configuration = node.get('configuration', {})
          if 'input' in configuration:
-@@ -315,7 +297,7 @@
+@@ -349,7 +331,7 @@
          for name, limits in groups:
              if name != 'workflow':
                  started = run.get('agent_started_at', {}).get(name, self.runtime.clock())
@@ -9577,7 +9597,7 @@
                      raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
              usage = run['usage'].get(name, {})
              for key, value in amount.items():
-@@ -336,9 +318,6 @@
+@@ -370,9 +352,6 @@
          for name, _ in groups:
              if name != 'workflow':
                  run.setdefault('agent_started_at', {}).setdefault(name, self.runtime.clock())
@@ -9587,7 +9607,7 @@
              usage = run['usage'].setdefault(name, {})
              for key, value in amount.items():
                  usage[key] = usage.get(key, 0) + value
-@@ -426,15 +405,12 @@
+@@ -460,15 +439,12 @@
                      try:controls.defer(runtime,db,run,error)
                      except RuntimeFailure as failure:self.fail(db,run,failure.code,blocked=True)
                      return runtime.public(run)
@@ -9603,7 +9623,7 @@
          while True:
              invocation = None
              with runtime.store.transaction() as db:
-@@ -450,17 +426,11 @@
+@@ -484,17 +460,11 @@
                          automation_policy=automation.guard_run(db,auth,run,workflow)
                      from .adaptive_control import suspended as adaptive_suspended
                      if adaptive_suspended(db,runtime,run,workflow):return runtime.public(run)
@@ -9623,7 +9643,7 @@
                          if len(run['node_states']) != len(workflow['nodes']):
                              raise RuntimeFailure('UNMATCHED_BRANCH', 'Graph dependencies cannot advance.')
                          runtime.transition(db, run, 'completed')
-@@ -500,13 +470,13 @@
+@@ -534,13 +504,13 @@
                          if approved_node and approved_node.get('tool_id') == 'smtp_send_email':
                              from .email_recipients import source_recipient
                              recipient = source_recipient(workflow, run['inputs'])
@@ -9639,7 +9659,7 @@
                              run['action_instances'][approved_node['node_id']].update(state='waiting_for_approval',resolved_inputs=deepcopy(approval['resolved_payload']),input_fingerprint=digest(approval['resolved_payload']))
                          run['approvals'].append(approval)
                          run['approval_context'] = dict(node_id=node['node_id'], gate_id=gate['approval_gate_id'],
-@@ -515,7 +485,7 @@
+@@ -549,7 +519,7 @@
                          run['node_states'][node['node_id']] = 'paused'
                          run['lease_until'] = 0
                          runtime.event(db, run, 'approval.pending', {'approval_id': approval['approval_id'], 'node_id': node['node_id'],
@@ -9648,7 +9668,7 @@
                                        **({'email_preview': email_preview} if email_preview is not None else {})})
                          runtime.transition(db, run, 'paused_for_approval')
                          return runtime.public(run)
-@@ -523,7 +493,7 @@
+@@ -557,7 +527,7 @@
                          if kind == 'trigger':
                              from .email_recipients import source_recipient
                              source_recipient(workflow, run['inputs'])
@@ -9657,7 +9677,7 @@
                          if kind == 'output':
                              fields = workflow['outputs']
                              contract = {'type': 'object', 'properties': {f['name']: {'type': f['type']} for f in fields},
-@@ -545,7 +515,7 @@
+@@ -579,7 +549,7 @@
                              action=action_for(workflow,node['node_id'])
                              reservation_agent=self.model_pass_binding(agent,action,workflow,run,enforce_usage_budgets=self.runtime.enforce_usage_budgets)
                              if workflow.get('metadata',{}).get('adaptive_control',{}).get('kind')=='workflow-investigation':
@@ -9666,7 +9686,7 @@
                              reservation = self.agents.reservation(reservation_agent)
                              reservation['llm_calls'] = max(1, reservation.get('llm_calls', 0))
                          else:
-@@ -557,9 +527,6 @@
+@@ -591,9 +561,6 @@
                          if not dynamic and not already_reserved:
                              self.reserve(db, run, workflow, agent, reservation)
                              if durable_query:run.setdefault('durable_query_reservations',[]).append(node['node_id'])
@@ -9676,7 +9696,7 @@
                          run.setdefault('node_started_at', {}).setdefault(node['node_id'], runtime.clock())
                          run['node_states'][node['node_id']] = 'executing'
                          runtime.event(db, run, 'node.started', {'node_id': node['node_id'], 'invocation_id': invocation_id,
-@@ -640,22 +607,15 @@
+@@ -674,22 +641,15 @@
                      with runtime.store.transaction() as db:
                          run=runtime.load(db,run_id,auth,'workflow.execute')
                          if not runtime.owns_execution(run,worker):return runtime.public(run)
@@ -9702,7 +9722,7 @@
                  except RetryableInvocation:
                      output, code = None, 'RETRYABLE_INVOCATION_FAILED'
                  except RuntimeFailure as failure:
-@@ -691,16 +651,10 @@
+@@ -725,16 +685,10 @@
                      original_code=code
                      code='ACTION_EFFECT_UNVERIFIED'
                  else:original_code=None
@@ -9719,7 +9739,7 @@
                      if original_code:
                          run['action_instances'][node['node_id']]['verification_error_code']=original_code
                      if code=='SEARCH_UNAVAILABLE' and kind=='tool':
-@@ -718,8 +672,6 @@
+@@ -752,8 +706,6 @@
                              try:
                                  backoff=delay(attempts+1,retry_after=retry_after)
                                  self.reserve(db, run, workflow, agent, {'retries': 1})
@@ -9728,7 +9748,7 @@
                                  runtime.event(db, run, 'node.failed', dict(node_id=node['node_id'],
                                      invocation_id=run['node_invocations'][node['node_id']], attempt=attempts + 1,
                                      error_code=code, status='failed'))
-@@ -742,7 +694,7 @@
+@@ -776,7 +728,7 @@
                              self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)
                              continue
                      if code:
@@ -9737,7 +9757,7 @@
                          return runtime.public(run)
                      try:
                          workflow, _ = runtime.execution_revision(db, run, auth)
-@@ -790,10 +742,7 @@
+@@ -824,10 +776,7 @@
              if payload.get('workflow_id') != run['workflow_id'] or payload.get('workflow_version') != run['workflow_version']:
                  raise RuntimeFailure('APPROVAL_REFERENCE_MISMATCH', 'Approval must reference the exact workflow revision.')
              workflow = runtime.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version'])
@@ -9749,7 +9769,7 @@
                  raise RuntimeFailure('REVISION_CHANGED', 'The reviewed approval revision is no longer current.')
              evidence = db.execute("SELECT document FROM runtime_events WHERE workspace=? AND run_id=? AND json_extract(document,'$.event_type')='approval.pending' AND json_extract(document,'$.details.approval_id')=? ORDER BY sequence LIMIT 1", (run['workspace_id'], run['run_id'], payload.get('approval_id'))).fetchone()
              node_id = json.loads(evidence[0]).get('details', {}).get('node_id') if evidence else None
-@@ -810,13 +759,8 @@
+@@ -844,13 +793,8 @@
              decision = payload.get('decision')
              if decision not in {'approved', 'rejected'}:
                  raise RuntimeFailure('INVALID_APPROVAL_DECISION', 'Choose approved or rejected.', 400)
@@ -9763,7 +9783,7 @@
                  if old.get('decision') != decision:
                      raise RuntimeFailure('APPROVAL_ALREADY_DECIDED', 'This gate already has a different decision. Refresh to see its current status.')
                  return runtime.public(run)
-@@ -827,15 +771,8 @@
+@@ -861,15 +805,8 @@
                  return runtime.public(run)
              if policy_review and self.action_digest(policy_node, run, workflow) != approval.get('action_digest'):
                  raise RuntimeFailure('APPROVAL_ACTION_MISMATCH', 'The proposed action changed after review was requested.', 403)
@@ -9779,32 +9799,7 @@
              runtime.event(db, run, 'approval.' + decision, {'approval_id': approval['approval_id'], 'node_id': run['approval_context']['node_id'], 'actor_id': approver['subject']['subject_id']})
              node = next(n for n in workflow['nodes'] if n['node_id'] == run['approval_context']['node_id'])
              if policy_review:
---- a/runtime/model.py
-+++ b/runtime/model.py
-@@ -104,22 +104,7 @@
-                 exc.usage=dict(self.actual_usage)
-             raise
-         except Exception as exc:
--            # SDK exception bodies can contain prompts, credentials or responses.
--            # Keep only class and allowlisted status, never str(exc).
--            from openai import APITimeoutError, APIConnectionError, APIStatusError
--            code = 'MODEL_INVOCATION_FAILED'
--            if isinstance(exc, APITimeoutError):code = 'MODEL_PROVIDER_TIMEOUT'
--            elif isinstance(exc, APIConnectionError):code = 'MODEL_PROVIDER_CONNECTION'
--            elif isinstance(exc, APIStatusError):
--                status = exc.status_code
--                code = ('MODEL_PROVIDER_AUTH' if status in (401, 403) else
--                        'MODEL_PROVIDER_RATE_LIMIT' if status == 429 else
--                        'MODEL_PROVIDER_UNAVAILABLE' if status >= 500 else 'MODEL_REQUEST_REJECTED')
--            failure = RuntimeFailure(code, 'The model service could not complete this request.')
--            failure.model_diagnostic = {'exception_type': type(exc).__name__[:80]}
--            if isinstance(exc, APIStatusError):failure.model_diagnostic['http_status'] = exc.status_code
--            if self.token_policy == 'provider':failure.usage = dict(self.actual_usage)
--            raise failure from None
-+            raise RuntimeFailure('MODEL_INVOCATION_FAILED', 'The model failed or exceeded reserved usage.') from None
- 
-     def supports_stop_words(self):
-         return False
+diff --git a/runtime/preference_guards.py b/runtime/preference_guards.py
 --- a/runtime/preference_guards.py
 +++ b/runtime/preference_guards.py
 @@ -6,41 +6,25 @@
@@ -9851,6 +9846,8 @@
          return item
      return apply(value)
  
+diff --git a/runtime/query_parallel.py b/runtime/query_parallel.py
+deleted file mode 100644
 --- a/runtime/query_parallel.py
 +++ /dev/null
 @@ -1,25 +0,0 @@
@@ -9879,6 +9876,7 @@
 -def stop_queries(db,run):
 -    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_query_governance'").fetchone():return
 -    db.execute("UPDATE data_query_jobs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancel_requested' END WHERE state IN ('queued','validating','running','finalizing') AND job_id IN (SELECT job_id FROM data_query_governance WHERE workspace=? AND owner=? AND run_id=?)", (run['workspace_id'],run['subject_id'],run['run_id']))
+diff --git a/runtime/recovery.py b/runtime/recovery.py
 --- a/runtime/recovery.py
 +++ b/runtime/recovery.py
 @@ -8,7 +8,6 @@
@@ -9941,6 +9939,8 @@
              run['status']='queued'
              rt.event(db,run,'run.recovery_requested',{'attempt':attempt['attempt'],'affected_tasks':sorted(affected),'error_code':failure['error_code']})
              rt.save(db,run)
+diff --git a/runtime/report_evidence.py b/runtime/report_evidence.py
+deleted file mode 100644
 --- a/runtime/report_evidence.py
 +++ /dev/null
 @@ -1,79 +0,0 @@
@@ -10023,6 +10023,7 @@
 -        if path:parent[path[-1]] = rows
 -        else:data = rows
 -    return data
+diff --git a/runtime/service.py b/runtime/service.py
 --- a/runtime/service.py
 +++ b/runtime/service.py
 @@ -73,11 +73,9 @@
@@ -10121,8 +10122,8 @@
                  validator(workflow, auth, db)
              from shared.operational_logging import current_log_context
              run = dict(run_id='run_' + uuid4().hex, workflow_id=workflow['workflow_id'], workflow_version=workflow['version'],
--                       status='queued', approvals=[], state_version=0, effect_identity_version=2, timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
-+                       status='queued', approvals=[], state_version=0, effect_identity_version=2, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
+-                       status='queued', approvals=[], state_version=0, effect_identity_version=2, result_reference_version=1, timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
++                       status='queued', approvals=[], state_version=0, effect_identity_version=2, result_reference_version=1, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
                         inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
                         created_at=self.clock(), correlation_id=current_log_context().get('correlation_id') or 'corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                         request_id=request['request_id'], release_bound=allow_superseded)
@@ -10180,7 +10181,7 @@
              raise RuntimeFailure('AGENT_TIMEOUT', 'The agent execution duration budget is exhausted.')
  
      def load(self, db, run_id, auth, permission='runs.view'):
-@@ -611,16 +560,11 @@
+@@ -616,16 +565,11 @@
      def transition(self, db, run, target):
          if target not in TRANSITIONS[run['status']]:
              raise RuntimeFailure('INVALID_RUN_TRANSITION', 'The requested run transition is not legal.')
@@ -10197,6 +10198,8 @@
          if target in {'completed','failed','blocked','cancelled','rejected'}:
              from .recovery import evaluate_run
              workflow = self.store.get(db, run['workspace_id'], run['workflow_id'], run['workflow_version']) or {'nodes': []}
+diff --git a/runtime/sheet_recovery.py b/runtime/sheet_recovery.py
+deleted file mode 100644
 --- a/runtime/sheet_recovery.py
 +++ /dev/null
 @@ -1,86 +0,0 @@
@@ -10286,6 +10289,8 @@
 -        rt.event(db,run,'action.reconciled',dict(node_id=nid,spreadsheet_id=identifier,resumed=resumed,provider_writes=0))
 -        rt.save(db,run)
 -        return dict(run=rt.public(run),resumed=resumed,reason=reason)
+diff --git a/scripts/build_subway_procurement_knowledge.py b/scripts/build_subway_procurement_knowledge.py
+deleted file mode 100644
 --- a/scripts/build_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,107 +0,0 @@
@@ -10396,6 +10401,8 @@
 -    target=ROOT/'ontology/subway/procurement-knowledge-v1.json'
 -    target.write_text(json.dumps(build(),indent=2,ensure_ascii=False)+'\n')
 -    print(target)
+diff --git a/scripts/diagnose_subway_nps_date.py b/scripts/diagnose_subway_nps_date.py
+deleted file mode 100644
 --- a/scripts/diagnose_subway_nps_date.py
 +++ /dev/null
 @@ -1,88 +0,0 @@
@@ -10487,6 +10494,8 @@
 -
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/reconcile_subway_bson_coverage.py b/scripts/reconcile_subway_bson_coverage.py
+deleted file mode 100644
 --- a/scripts/reconcile_subway_bson_coverage.py
 +++ /dev/null
 @@ -1,196 +0,0 @@
@@ -10686,6 +10695,8 @@
 -    print(json.dumps({'status':result['status'],'accepted_archives':result['accepted_archives'],'accepted_bson_records':result['accepted_bson_records'],'changed_existing_files':changed}))
 -
 -if __name__=='__main__':main()
+diff --git a/scripts/run_subway_worksheet_stage.py b/scripts/run_subway_worksheet_stage.py
+deleted file mode 100644
 --- a/scripts/run_subway_worksheet_stage.py
 +++ /dev/null
 @@ -1,134 +0,0 @@
@@ -10823,6 +10834,8 @@
 -if __name__=='__main__':
 -    if sys.argv[1:] not in ([],['--diagnostic-only'],['--final-two']):raise SystemExit('Only --diagnostic-only or --final-two is supported')
 -    raise SystemExit(main(diagnostic_only=sys.argv[1:]==['--diagnostic-only'],final_two=sys.argv[1:]==['--final-two']))
+diff --git a/scripts/validate_subway_bson_populations.py b/scripts/validate_subway_bson_populations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_bson_populations.py
 +++ /dev/null
 @@ -1,416 +0,0 @@
@@ -11242,6 +11255,8 @@
 -    return 0 if summary['status']=='ALL_THREE_BSON_ARCHIVES_VERIFIED' else 1
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/validate_subway_finance_observations.py b/scripts/validate_subway_finance_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_finance_observations.py
 +++ /dev/null
 @@ -1,206 +0,0 @@
@@ -11451,6 +11466,8 @@
 -        if receipt is not None:report['preflight_receipt_utf8']=receipt;report['preflight_receipt_sha256']=hashlib.sha256(receipt.encode()).hexdigest()
 -        REPORT.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
 -    return report
+diff --git a/scripts/validate_subway_operations_observations.py b/scripts/validate_subway_operations_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_operations_observations.py
 +++ /dev/null
 @@ -1,270 +0,0 @@
@@ -11724,6 +11741,8 @@
 -      'outside_workspace_tool_or_service_logs_checked':False,
 -      'limitation':'Original source store labels were not enumerated; output schema checked for label payloads. Absence in external conversation/provider logs is not established.',
 -      'sensitive_values_printed_or_persisted_by_check':False}
+diff --git a/scripts/validate_subway_procurement_domain.py b/scripts/validate_subway_procurement_domain.py
+deleted file mode 100644
 --- a/scripts/validate_subway_procurement_domain.py
 +++ /dev/null
 @@ -1,741 +0,0 @@
@@ -12468,6 +12487,8 @@
 -COMPLETION_EXPECTED_VERSIONS = {'policy': 'receipt_bound_completion_v1', 'catalog': 'subway.procurement-approval.reference.v3', 'reference': 'subway.procurement-approval.reference.v1', 'snapshot_reference': 'subway.procurement-approval.reference.v2', 'identity': 'typed-parent-v1', 'schema': 'technical-domain-v1', 'transform': 'finance_v2_domain_v1', 'manifest': {'selection_rule_version': 'complete_local_pr_v1', 'extractor_version': 'finance_v2_domain_v1', 'oracle_version': 'independent_domain_v1'}, 'selection': 'complete_remaining_paths_v1', 'mapping_sha256': 'df730690d46a86f63e7a121d42506791d835b710b458bec4956aa5f7ae131a2f', 'architecture_sha256': 'e99551bbf593ab2a75259f6a595ae346a74c8b01e3bd63b21e7d8479bb8ce128'}
 -COMPLETION_SCOPE_SHA256 = '41ed3883cef05f27d53bffdfd339c147d26eaaa08cae0800abd80d431e01f8eb'
 -COMPLETION_FILE_PINS['.local/gap-evidence-20261123/consolidated-business-mapping-v1/consolidated-mapping.json'] = 'df730690d46a86f63e7a121d42506791d835b710b458bec4956aa5f7ae131a2f'
+diff --git a/scripts/validate_subway_reference_snapshot.py b/scripts/validate_subway_reference_snapshot.py
+deleted file mode 100644
 --- a/scripts/validate_subway_reference_snapshot.py
 +++ /dev/null
 @@ -1,502 +0,0 @@
@@ -12973,6 +12994,8 @@
 -
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/validate_subway_sales_observations.py b/scripts/validate_subway_sales_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_sales_observations.py
 +++ /dev/null
 @@ -1,1195 +0,0 @@
@@ -14171,6 +14194,7 @@
 -        report['diagnostic_only']=diagnostic_only
 -        report['elapsed_seconds']=round(time.monotonic()-began,6);report['cpu_seconds']=round(time.process_time()-cpu,6)
 -    return report
+diff --git a/shared/contracts/orchestration-plan-v1.json b/shared/contracts/orchestration-plan-v1.json
 --- a/shared/contracts/orchestration-plan-v1.json
 +++ b/shared/contracts/orchestration-plan-v1.json
 @@ -55,7 +55,7 @@
@@ -14182,6 +14206,7 @@
          },
          "max_llm_calls": {
            "type": "integer",
+diff --git a/shared/contracts/orchestration-plan-v2.json b/shared/contracts/orchestration-plan-v2.json
 --- a/shared/contracts/orchestration-plan-v2.json
 +++ b/shared/contracts/orchestration-plan-v2.json
 @@ -57,7 +57,7 @@
@@ -14193,6 +14218,8 @@
          },
          "max_llm_calls": {
            "type": "integer",
+diff --git a/tests/fixtures/ontology-package-cross-domain-v1.json b/tests/fixtures/ontology-package-cross-domain-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/ontology-package-cross-domain-v1.json
 +++ /dev/null
 @@ -1,1440 +0,0 @@
@@ -15636,6 +15663,8 @@
 -    "version": "ontology-package-cross-domain.test.v1"
 -  }
 -}
+diff --git a/tests/fixtures/ontology-package-integration-v1.json b/tests/fixtures/ontology-package-integration-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/ontology-package-integration-v1.json
 +++ /dev/null
 @@ -1,347 +0,0 @@
@@ -15986,6 +16015,8 @@
 -  "scenario": "SALES_ACTUAL",
 -  "version": "ontology-package-store-days.test.v1"
 -}
+diff --git a/tests/fixtures/procurement-reference-preview-v1.json b/tests/fixtures/procurement-reference-preview-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/procurement-reference-preview-v1.json
 +++ /dev/null
 @@ -1,679 +0,0 @@
@@ -16668,6 +16699,8 @@
 -  ],
 -  "integrity_sha256": "2506fe15f18e428dd163099dbdeb1e2f43e745c6271b01e02d9ed2cc25bd68c7"
 -}
+diff --git a/tests/fixtures/subway_procurement_scenarios.py b/tests/fixtures/subway_procurement_scenarios.py
+deleted file mode 100644
 --- a/tests/fixtures/subway_procurement_scenarios.py
 +++ /dev/null
 @@ -1,50 +0,0 @@
@@ -16721,6 +16754,20 @@
 -    return dict(scenario_version='subway-procurement-scenarios-v1',name=name,origin='modeled_test_fixture',authoritative=False,evidence=e)
 -
 -SCENARIOS=['standard','partial','over_received','duplicate_invoice','budget_overrun','missing_evidence','in_progress','rejected','reconsider','cancelled','inconsistent_history','missing_relationship','duplicate_line','currency_mismatch','invalid_amount','modeled_cross_source_mapping']
+diff --git a/tests/test_action_evidence_references.py b/tests/test_action_evidence_references.py
+--- a/tests/test_action_evidence_references.py
++++ b/tests/test_action_evidence_references.py
+@@ -14,7 +14,7 @@
+     def select(goal,context):
+         proposal=deepcopy(provider(goal,context));change(proposal,len(seen))
+         return proposal
+-    f.general.planner.provider=SimpleNamespace(plan_actions=select, review_requirements=f.general.planner.provider.review_requirements)
++    f.general.planner.provider=SimpleNamespace(plan_actions=select)
+     return jobs,seen,body
+ 
+ 
+diff --git a/tests/test_bson_coverage_reconciliation.py b/tests/test_bson_coverage_reconciliation.py
+deleted file mode 100644
 --- a/tests/test_bson_coverage_reconciliation.py
 +++ /dev/null
 @@ -1,43 +0,0 @@
@@ -16767,6 +16814,7 @@
 -    result=r.retained_metadata_audit(tmp_path,report)
 -    assert not result['all_within_limit']
 -    assert result['jobs'][0]['conservative_accounted_upper_bound_bytes']>64_000_000
+diff --git a/tests/test_business_investigations.py b/tests/test_business_investigations.py
 --- a/tests/test_business_investigations.py
 +++ b/tests/test_business_investigations.py
 @@ -426,7 +426,7 @@
@@ -16778,6 +16826,8 @@
      r=client.post(root+'/plans/'+p['workflow_id']+'/runs',json={'request_key':'http_phase3_run_001'}).json()['data']
      executed=client.post(root+'/runs/'+r['run_id']+'/execute',json={})
      assert executed.status_code==200 and executed.json()['data']['status']=='completed'
+diff --git a/tests/test_calendar_accuracy_integration.py b/tests/test_calendar_accuracy_integration.py
+deleted file mode 100644
 --- a/tests/test_calendar_accuracy_integration.py
 +++ /dev/null
 @@ -1,39 +0,0 @@
@@ -16820,6 +16870,7 @@
 - assert actual['end']==dict(dateTime='2026-11-13T11:30:00+05:30',timeZone='Asia/Kolkata')
 - assert 'attendees' not in actual
 - assert stored(f,created['run_id'])['action_instances']['event']['verified_receipt']
+diff --git a/tests/test_calendar_action_routing.py b/tests/test_calendar_action_routing.py
 --- a/tests/test_calendar_action_routing.py
 +++ b/tests/test_calendar_action_routing.py
 @@ -113,9 +113,7 @@
@@ -16833,6 +16884,8 @@
      prepared=r.prepare_intent(f.auth,dict(objective=GOAL,request_key='calendar_subway_routing'))
      assert prepared['intent'] and prepared['intent']['source_free'] and prepared['result']['state']=='prepared'
      assert not prepared['result'].get('questions')
+diff --git a/tests/test_communication_accuracy.py b/tests/test_communication_accuracy.py
+deleted file mode 100644
 --- a/tests/test_communication_accuracy.py
 +++ /dev/null
 @@ -1,96 +0,0 @@
@@ -16932,6 +16985,7 @@
 -def test_ambiguous_timezone_is_not_replaced_by_workspace_zone():
 - c={'validated_context':{}};calendar_context(c,'Schedule a meeting tomorrow at 11 AM CST',True,now=ANCHOR,timezone='Asia/Kolkata')
 - assert 'calendar_event_start' not in c['validated_context']
+diff --git a/tests/test_composition_presentation.py b/tests/test_composition_presentation.py
 --- a/tests/test_composition_presentation.py
 +++ b/tests/test_composition_presentation.py
 @@ -292,12 +292,3 @@
@@ -16947,6 +17001,8 @@
 - assert result['category']==('uncertain_external_write' if external_write else 'connector_timeout')
 - assert result['retry_eligible'] is (not external_write)
 - assert result['recovery_strategy']==('reconcile_effect' if external_write else 'retry_read')
+diff --git a/tests/test_conditional_evidence.py b/tests/test_conditional_evidence.py
+deleted file mode 100644
 --- a/tests/test_conditional_evidence.py
 +++ /dev/null
 @@ -1,79 +0,0 @@
@@ -17029,6 +17085,7 @@
 -    w['metadata']['overview_intent']={'simpsons_queries':{'limitations':notes}}
 -    projection=review_projection(w,[],{}, {},{})
 -    assert projection['source_query_limitations']==notes
+diff --git a/tests/test_connected_action_plans.py b/tests/test_connected_action_plans.py
 --- a/tests/test_connected_action_plans.py
 +++ b/tests/test_connected_action_plans.py
 @@ -31,7 +31,7 @@
@@ -17040,6 +17097,8 @@
  
  
  def proposal(preflight):
+diff --git a/tests/test_content_link_rendering.py b/tests/test_content_link_rendering.py
+deleted file mode 100644
 --- a/tests/test_content_link_rendering.py
 +++ /dev/null
 @@ -1,76 +0,0 @@
@@ -17119,6 +17178,8 @@
 -  assert output['description'].startswith('https://example.org/')
 - assert len(seen)==(1 if calls==1 else 2)
 - assert events.count('agent.correction')==(0 if calls==1 else 1)
+diff --git a/tests/test_context_binding_paths.py b/tests/test_context_binding_paths.py
+deleted file mode 100644
 --- a/tests/test_context_binding_paths.py
 +++ /dev/null
 @@ -1,139 +0,0 @@
@@ -17261,6 +17322,7 @@
 -    with pytest.raises(RuntimeFailure) as error:f.c.prepare_actions(f.x.a,request)
 -    assert error.value.code=='ACTION_BINDING_INVALID'
 -    assert not f.http.sent and f.http.write_count==0
+diff --git a/tests/test_cross_segment_integration.py b/tests/test_cross_segment_integration.py
 --- a/tests/test_cross_segment_integration.py
 +++ b/tests/test_cross_segment_integration.py
 @@ -91,7 +91,7 @@
@@ -17297,6 +17359,7 @@
          self.request('approve_workflow', 'approve_run_123456', {**ref, 'action': 'approve'}, f"/workflows/{workflow['workflow_id']}/approve")
          published = self.request('approve_workflow', 'publish_run_123456', {**ref, 'action': 'publish'}, f"/workflows/{workflow['workflow_id']}/approve")
          self.assertEqual(published.status_code, 200, published.text)
+diff --git a/tests/test_data_query_jobs.py b/tests/test_data_query_jobs.py
 --- a/tests/test_data_query_jobs.py
 +++ b/tests/test_data_query_jobs.py
 @@ -184,7 +184,7 @@
@@ -17327,6 +17390,8 @@
 -    assert jobs.tick();final=jobs.get(auth(),item['job_id'])
 -    assert final['attempt']==2 and final['state']==('succeeded' if failures==1 else 'failed')
 -    assert not jobs.tick() and len(attempts)==2
+diff --git a/tests/test_direct_action_run.py b/tests/test_direct_action_run.py
+deleted file mode 100644
 --- a/tests/test_direct_action_run.py
 +++ /dev/null
 @@ -1,100 +0,0 @@
@@ -17430,6 +17495,7 @@
 - f.runtime.cancel_run(run['run_id'],a)
 - with pytest.raises(RuntimeFailure):decide(f,w,run)
 - assert f.runner.advance(run['run_id'],a)['status']=='cancelled' and not f.http.events
+diff --git a/tests/test_execution_preferences.py b/tests/test_execution_preferences.py
 --- a/tests/test_execution_preferences.py
 +++ b/tests/test_execution_preferences.py
 @@ -108,90 +108,3 @@
@@ -17523,6 +17589,8 @@
 - settings={'behaviours':{'preferredLanguage':'Tamil','strictOutputFormat':True},'packs':[{'effective_controls':['email_masking','us_ssn_masking']}]}
 - result=CrewAdapter(model,execution_preferences=settings).execute(definition,{'available_tools':[{'tool_id':'authorized_tool'}]},protocol='tool')
 - assert result==decision and len(calls)==1
+diff --git a/tests/test_finance_observation_projection.py b/tests/test_finance_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_finance_observation_projection.py
 +++ /dev/null
 @@ -1,424 +0,0 @@
@@ -17950,6 +18018,8 @@
 -            elif name=='_negative_metrics':values[name]=set(ast.literal_eval(node.value.args[0]))
 -    need(all(f in values['base_metrics'] for f in ('Revenue','Traffic','Store Days','COGS')))
 -    need('COGS' in values['_negative_metrics'] and all(f not in values['_negative_metrics'] for f in ('Revenue','Traffic','Store Days','ADS','ADT','APC')))
+diff --git a/tests/test_generated_action_budgets.py b/tests/test_generated_action_budgets.py
+deleted file mode 100644
 --- a/tests/test_generated_action_budgets.py
 +++ /dev/null
 @@ -1,99 +0,0 @@
@@ -18052,6 +18122,8 @@
 -  a=original(*args,**kw);a['budget'].update(max_llm_calls=0,max_tool_calls=1 if a['capability_id']=='content.prepare' else 0);return a
 - monkeypatch.setattr(journey,'action',malformed)
 - journey.test_persistent_demo_overview_assessment_report_and_reviewed_occurrence(subway,monkeypatch,True,True)
+diff --git a/tests/test_mapping_repairs.py b/tests/test_mapping_repairs.py
+deleted file mode 100644
 --- a/tests/test_mapping_repairs.py
 +++ /dev/null
 @@ -1,16 +0,0 @@
@@ -18071,6 +18143,8 @@
 -  fixes=repair_draft(f.general,w,f.x.a,db);verify_composition(db,f.x.a,w)
 - assert context[field]==expected and any(r['field'].endswith(field) for r in fixes)
 - assert not p.queries.reader.calls
+diff --git a/tests/test_native_query_jobs.py b/tests/test_native_query_jobs.py
+deleted file mode 100644
 --- a/tests/test_native_query_jobs.py
 +++ /dev/null
 @@ -1,122 +0,0 @@
@@ -18196,6 +18270,8 @@
 -    started={e['details'].get('node_id'):i for i,e in enumerate(events) if e['event_type']=='node.started'}
 -    assert all(done['read_'+str(i)]<started['report'] for i in range(4))
 -    assert run['usage']['workflow']['tool_calls']==4
+diff --git a/tests/test_natural_communication.py b/tests/test_natural_communication.py
+deleted file mode 100644
 --- a/tests/test_natural_communication.py
 +++ /dev/null
 @@ -1,146 +0,0 @@
@@ -18345,6 +18421,8 @@
 - body['user_values']={'review_timing':'fixed'}
 - _,_,questions=prepare(f.general,f.x.a,body,route,schedule,resolved)
 - assert [q['field'] for q in questions]==['review_time']
+diff --git a/tests/test_ontology_package_integration.py b/tests/test_ontology_package_integration.py
+deleted file mode 100644
 --- a/tests/test_ontology_package_integration.py
 +++ /dev/null
 @@ -1,552 +0,0 @@
@@ -18900,6 +18978,8 @@
 -    h=make_harness(tmp_path,data);execute(h);evidence=execution_evidence(h)
 -    need(evidence['coverage']['state']=='needs_input')
 -    need(all(x['value'] is None for x in domain_payload(h,evidence)['projection']['observations'] if x['field']=='Type'))
+diff --git a/tests/test_operations_observation_projection.py b/tests/test_operations_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_operations_observation_projection.py
 +++ /dev/null
 @@ -1,440 +0,0 @@
@@ -19343,6 +19423,8 @@
 -    result=d.privacy_check();need(result['status']=='no_persistent_exposure_found_in_checked_artifacts')
 -    need(result['known_profile_amount_tokens_checked']>0 and result['sensitive_values_printed_or_persisted_by_check'] is False)
 -    need('source_store_key' not in json.dumps(result) and 'numeric_sum' not in json.dumps(result))
+diff --git a/tests/test_parallel_queries.py b/tests/test_parallel_queries.py
+deleted file mode 100644
 --- a/tests/test_parallel_queries.py
 +++ /dev/null
 @@ -1,177 +0,0 @@
@@ -19523,6 +19605,7 @@
 -    assert f.runner.advance(rid,f.x.a)['status']=='cancelled'
 -    assert 'assess' not in stored(f,rid)['node_states']
 -    assert all(j['state']!='succeeded' for j in p.jobs.list(f.x.a)['items'])
+diff --git a/tests/test_phase3_actions.py b/tests/test_phase3_actions.py
 --- a/tests/test_phase3_actions.py
 +++ b/tests/test_phase3_actions.py
 @@ -17,7 +17,7 @@
@@ -19603,6 +19686,8 @@
  
  
  def test_save_timestamp_is_server_confirmed_and_submission_does_not_leak_to_new_draft(context):
+diff --git a/tests/test_procurement_domain_projection.py b/tests/test_procurement_domain_projection.py
+deleted file mode 100644
 --- a/tests/test_procurement_domain_projection.py
 +++ /dev/null
 @@ -1,1416 +0,0 @@
@@ -21022,6 +21107,8 @@
 -def test_completion_synthetic_history_remains_reproducible():
 -    text=historical_population_receipt()
 -    need(hashlib.sha256(text.encode()).hexdigest()==d.POPULATION_RECEIPT_SHA256,'HISTORICAL_POPULATION_RECEIPT_LOST')
+diff --git a/tests/test_procurement_reference_preview.py b/tests/test_procurement_reference_preview.py
+deleted file mode 100644
 --- a/tests/test_procurement_reference_preview.py
 +++ /dev/null
 @@ -1,346 +0,0 @@
@@ -21371,6 +21458,8 @@
 -    assert proc.stdout.strip()=='COLD_IMPORT_NO_IO'
 -    for path in ['workflow_api/main.py','workflow_api/live_providers.py','workflow_api/worker_control.py']:
 -        assert 'procurement_reference_preview' not in (ROOT/path).read_text()
+diff --git a/tests/test_procurement_reference_snapshot.py b/tests/test_procurement_reference_snapshot.py
+deleted file mode 100644
 --- a/tests/test_procurement_reference_snapshot.py
 +++ /dev/null
 @@ -1,881 +0,0 @@
@@ -22255,6 +22344,8 @@
 -
 -def test_oracle_correction_03_accounting_and_driver_byte_identical():
 -    need(hashlib.sha256((d.ROOT/'scripts/validate_subway_reference_snapshot.py').read_bytes()).hexdigest()=='d873e5b56fee87ac054546a81ec15881187694ced0be0806d5a44785e3c9071b','PRODUCTION_OR_ACCOUNTING_CHANGED')
+diff --git a/tests/test_public_adaptive_evidence.py b/tests/test_public_adaptive_evidence.py
+deleted file mode 100644
 --- a/tests/test_public_adaptive_evidence.py
 +++ /dev/null
 @@ -1,78 +0,0 @@
@@ -22336,6 +22427,7 @@
 -def test_revision_integrity_failure_cannot_enable_correction():
 -    from runtime.service import RuntimeFailure
 -    assert revision_correction_checkpoint(RuntimeFailure('ADAPTIVE_REVISION_INVALID','integrity failure'),{}, {}) is None
+diff --git a/tests/test_query_execution_safety.py b/tests/test_query_execution_safety.py
 --- a/tests/test_query_execution_safety.py
 +++ b/tests/test_query_execution_safety.py
 @@ -40,7 +40,7 @@
@@ -22347,6 +22439,8 @@
      result = jobs.get(auth(), item['job_id'])
      assert result['state'] == 'cancelled'
      assert not result['result_available']
+diff --git a/tests/test_query_handoff_timeout.py b/tests/test_query_handoff_timeout.py
+deleted file mode 100644
 --- a/tests/test_query_handoff_timeout.py
 +++ /dev/null
 @@ -1,29 +0,0 @@
@@ -22379,6 +22473,8 @@
 -    if persisted and not stricter:assert error.value.job['job_id']=='same_persisted_job'
 -    else:assert error.value.code=='TOOL_TIMEOUT'
 -    assert calls==([] if stricter else [rid+':'+node['node_id']]) and not c.invocations
+diff --git a/tests/test_query_intent_preservation.py b/tests/test_query_intent_preservation.py
+deleted file mode 100644
 --- a/tests/test_query_intent_preservation.py
 +++ /dev/null
 @@ -1,123 +0,0 @@
@@ -22505,6 +22601,8 @@
 -    with pytest.raises(ApiFailure,match='grouped COUNT'):require_count_coverage(request,[detail],CATALOG)
 -    # This proves aggregate structure only; it does not authorize a semantic mapping.
 -    require_count_coverage(request,[count_query({'dataset_id':'tickets','field_id':'ticket_status'})],CATALOG)
+diff --git a/tests/test_receipt_completion.py b/tests/test_receipt_completion.py
+deleted file mode 100644
 --- a/tests/test_receipt_completion.py
 +++ /dev/null
 @@ -1,59 +0,0 @@
@@ -22567,6 +22665,8 @@
 -    from connector_extension.catalog import tools
 -    protected = [t for t in tools() if t['provider_id'] in {'gmail','google_calendar','google_sheets'} and t['approval_required']]
 -    assert protected and all(t['timeout_seconds']==120 and t['retry_policy']['max_retries']==0 for t in protected)
+diff --git a/tests/test_report_model_reliability.py b/tests/test_report_model_reliability.py
+deleted file mode 100644
 --- a/tests/test_report_model_reliability.py
 +++ /dev/null
 @@ -1,51 +0,0 @@
@@ -22621,6 +22721,8 @@
 -    assert classified['category']=='model_service_failure' and not classified['retry_eligible']
 -    view=CompositionPresentation.recovery_view(dict(status='blocked',error_code=code,node_states={}),dict(nodes=[]),0)
 -    assert 'model service' in view['reason'] and 'authorization issue' not in view['reason'] and not view['eligible']
+diff --git a/tests/test_run_entry_protected.py b/tests/test_run_entry_protected.py
+deleted file mode 100644
 --- a/tests/test_run_entry_protected.py
 +++ /dev/null
 @@ -1,33 +0,0 @@
@@ -22657,6 +22759,7 @@
 -    assert run['status']=='paused_for_approval';assert len(f.http.books)==1 and not f.http.sent
 -    decide(f,w,run);run=f.runner.advance(run['run_id'],a)
 -    assert run['status']=='completed' and len(f.http.sent)==1,run
+diff --git a/tests/test_runtime.py b/tests/test_runtime.py
 --- a/tests/test_runtime.py
 +++ b/tests/test_runtime.py
 @@ -317,32 +317,6 @@
@@ -22692,6 +22795,8 @@
  
      def test_workspace_members_cannot_approve_a_gate_with_an_unknown_role(self):
          self.approval_graph()
+diff --git a/tests/test_sales_observation_projection.py b/tests/test_sales_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_sales_observation_projection.py
 +++ /dev/null
 @@ -1,1616 +0,0 @@
@@ -24311,78 +24416,8 @@
 -        assert summary['rows_with_validated_calendar_component']==35
 -        assert len(summary['period_distribution_sha256'])==64
 -    assert 'PRIVATE_PERSON_CANARY' not in json.dumps(report)
---- a/tests/test_shared_execution_budgets.py
-+++ /dev/null
-@@ -1,69 +0,0 @@
--"""Shared clock and bounded SDK tests, no live search/model/provider calls."""
--from copy import deepcopy
--import json,time,threading
--from pathlib import Path
--from types import SimpleNamespace
--import pytest
--from runtime.timing import elapsed,agent_elapsed,begin_agent,end_agent,resume_query_clock,transition
--from runtime.service import RuntimeFailure
--from runtime.supplier_search import SEARCH,SupplierSearchConnector
--from tests.test_connected_action_plans import connected,composition,investigation,retrieval,knowledge,reference,generation,foundation,auth,release
--
--
--def test_agent_counts_only_its_invocations_across_other_agents_and_restart():
-- r=dict(created_at=0,timing_mode='active-v1',agent_timing_version=1,inactive_seconds=0)
-- begin_agent(r,'master',1);begin_agent(r,'child',2)
-- end_agent(r,'child',5);end_agent(r,'master',6)
-- r=json.loads(json.dumps(r))
-- assert agent_elapsed(r,'master',100)==5 and agent_elapsed(r,'child',100)==3
-- begin_agent(r,'child',100);end_agent(r,'child',104)
-- assert agent_elapsed(r,'child',1000)==7 and agent_elapsed(r,'master',1000)==5
--
--
--def test_query_and_approval_waits_do_not_double_count_or_consume_agents():
-- r=dict(created_at=0,timing_mode='active-v1',agent_timing_version=1,inactive_seconds=0)
-- begin_agent(r,'reader',1);end_agent(r,'reader',3);r['query_inactive_since']=4
-- assert elapsed(r,500)==4 and agent_elapsed(r,'reader',500)==2
-- transition(r,'paused_for_approval',500)
-- assert elapsed(r,1000)==4
-- transition(r,'running',1000)
-- assert elapsed(r,1002)==6
-- begin_agent(r,'reader',1002);end_agent(r,'reader',1004)
-- assert agent_elapsed(r,'reader',5000)==4
--
--
--def test_hung_search_sdk_is_bounded_and_falls_back_without_live_calls(monkeypatch):
-- import runtime.execution_control as control
-- original=control.guarded_call;release=threading.Event();calls=[]
-- class Fake:
--  def __enter__(self):return self
--  def __exit__(self,*args):pass
--  def text(self,*args,**kwargs):
--   calls.append(kwargs['backend'])
--   if kwargs['backend']=='auto':release.wait(1);raise TimeoutError('SDK advisory timeout ignored')
--   return [{'title':'Public evidence','href':'https://example.org/source','body':'Public snippet'}]
-- monkeypatch.setattr('ddgs.DDGS',lambda **kwargs:Fake())
-- # Scale down only the isolated test's time, keeping the actual bounded-call path.
-- def bounded(check,invoke,**kwargs):
--  try:return original(check,invoke,**{**kwargs,'timeout':.05})
--  except RuntimeFailure:
--   release.set();time.sleep(.01);raise
-- monkeypatch.setattr(control,'guarded_call',bounded)
-- SupplierSearchConnector.next_search=0
-- monkeypatch.setattr('runtime.supplier_search.time.sleep',lambda _:None)
-- # Avoid rate-delay effects in the fixture.
-- class Search(SupplierSearchConnector):search_lock=threading.Lock();next_search=0
-- try:
--  result=Search(SEARCH).execute(None,dict(query='public engine smoke guidance',region='in-en',max_results=3),'test',time.monotonic()+30)
-- finally:release.set()
-- assert result['results'][0]['url']=='https://example.org/source' and calls[:2]==['auto','bing']
--
--
--def test_generated_budgets_cover_every_tool_and_large_multistep_plan(connected):
-- f=connected;body=deepcopy(f.request);proposal=body.pop('action_plan')
-- f.general.planner.provider=SimpleNamespace(plan_actions=lambda *_:deepcopy(proposal))
-- doc=f.c.prepare_actions(f.x.a,body);plan=doc['action_plan']
-- assert plan['constraints']['max_seconds']>600
-- for a in plan['actions']:
--  assert a['budget']['timeout_seconds']>=240
-- assert plan['constraints']['max_seconds']==sum(a['budget']['timeout_seconds'] for a in plan['actions'])+30
+diff --git a/tests/test_sheet_recovery.py b/tests/test_sheet_recovery.py
+deleted file mode 100644
 --- a/tests/test_sheet_recovery.py
 +++ /dev/null
 @@ -1,111 +0,0 @@
@@ -24497,6 +24532,7 @@
 - with pytest.raises(RuntimeFailure) as error:reconcile(f.runner,run['run_id'],f.x.a)
 - assert error.value.code=='RECOVERY_RECONCILIATION_REQUIRED'
 - assert len(f.http.books)==1 and not f.http.sent
+diff --git a/tests/test_simpsons_client_isolation.py b/tests/test_simpsons_client_isolation.py
 --- a/tests/test_simpsons_client_isolation.py
 +++ b/tests/test_simpsons_client_isolation.py
 @@ -179,7 +179,7 @@
@@ -24517,6 +24553,8 @@
          assert denied.status_code == 400
  
  
+diff --git a/tests/test_simpsons_query_intent.py b/tests/test_simpsons_query_intent.py
+deleted file mode 100644
 --- a/tests/test_simpsons_query_intent.py
 +++ /dev/null
 @@ -1,44 +0,0 @@
@@ -24564,6 +24602,8 @@
 -    assert len(calls)==2 and calls[1]['correction']['details']['requirement']=='grouped_count'
 -    assert result['queries']['query_0']['metrics'][0]['op']=='count'
 -    assert not queries.reader.calls
+diff --git a/tests/test_static_bson_populations.py b/tests/test_static_bson_populations.py
+deleted file mode 100644
 --- a/tests/test_static_bson_populations.py
 +++ /dev/null
 @@ -1,364 +0,0 @@
@@ -24931,6 +24971,8 @@
 -    b=d.scan(p,lambda:None,idx,document,None,framing_factory=FramingStream,controller_bytes=5_000_000)
 -    assert a['partitions']==b['partitions'] and sum(x['records'] for x in b['partitions'])==1025
 -    assert all(j['whole_run_accounted_peak_bytes']>=5_000_000 for j in a['jobs']+b['jobs'])
+diff --git a/tests/test_subway_assessment_query_contract.py b/tests/test_subway_assessment_query_contract.py
+deleted file mode 100644
 --- a/tests/test_subway_assessment_query_contract.py
 +++ /dev/null
 @@ -1,74 +0,0 @@
@@ -25008,6 +25050,7 @@
 -    assert classify('SUBWAY_KNOWLEDGE_STALE')['category']=='stale_metadata'
 -    assert classify('SUBWAY_QUERY_TIMEOUT',external_write=True)['category']=='uncertain_external_write'
 -    assert classify('INVOCATION_FAILED')['category']=='internal_execution_failure'
+diff --git a/tests/test_subway_automations.py b/tests/test_subway_automations.py
 --- a/tests/test_subway_automations.py
 +++ b/tests/test_subway_automations.py
 @@ -297,9 +297,6 @@
@@ -25020,6 +25063,8 @@
      policy=deepcopy(f.adapter.service._policy);policy.version+=1;policy.max_risk='high'
      assert f.adapter.service.update_policy(policy,f.auth)['status']==200
      from registry.policy import authorize_tool
+diff --git a/tests/test_subway_dataset_lifecycle.py b/tests/test_subway_dataset_lifecycle.py
+deleted file mode 100644
 --- a/tests/test_subway_dataset_lifecycle.py
 +++ /dev/null
 @@ -1,156 +0,0 @@
@@ -25179,6 +25224,8 @@
 -def test_deep_schema_and_redundant_invoice_evidence_must_be_consistent(configured,change):
 -    real,manager=configured;doc=newer(real);change(doc);doc['sha256']=digest({k:v for k,v in doc.items() if k!='sha256'})
 -    with pytest.raises(ApiFailure):manager.register(ADMIN,doc)
+diff --git a/tests/test_subway_dataset_runtime.py b/tests/test_subway_dataset_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_dataset_runtime.py
 +++ /dev/null
 @@ -1,88 +0,0 @@
@@ -25270,6 +25317,8 @@
 -        scheduled=load(f,occurrences[0]['run_id'])
 -        assert scheduled['action_instances']['assess']['output']['report']['demo_context']['revision']==1
 -        assert f.q.real.for_objective(f.auth,'Investigate orders.').demo_context['revision']==2
+diff --git a/tests/test_subway_evaluator_format_recovery.py b/tests/test_subway_evaluator_format_recovery.py
+deleted file mode 100644
 --- a/tests/test_subway_evaluator_format_recovery.py
 +++ /dev/null
 @@ -1,48 +0,0 @@
@@ -25321,6 +25370,8 @@
 - workflow={'metadata':{'connected_action_plan':{'scope':scope}}}
 - run={'workspace_id':'client-subway','adaptive':{'revision':1}}
 - assert format_correction_checkpoint(exc,workflow,run) is None
+diff --git a/tests/test_subway_persistent_demo.py b/tests/test_subway_persistent_demo.py
+deleted file mode 100644
 --- a/tests/test_subway_persistent_demo.py
 +++ /dev/null
 @@ -1,81 +0,0 @@
@@ -25405,6 +25456,8 @@
 -    with pytest.raises(ApiFailure):check_assessment(schema,inputs,workflow,{},q.real,AUTH)
 -    tampered=deepcopy(schema);tampered['properties']['as_of']={'type':'string'}
 -    with pytest.raises(ApiFailure):validate_assessment_consent(tampered,'Asia/Kolkata')
+diff --git a/tests/test_subway_persistent_demo_runtime.py b/tests/test_subway_persistent_demo_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_persistent_demo_runtime.py
 +++ /dev/null
 @@ -1,57 +0,0 @@
@@ -25465,6 +25518,8 @@
 -            occurrences=auto.listing(f.auth,'occurrence')['items']
 -            if occurrences and occurrences[0]['state'] in ('completed','failed','dead_letter'):break
 -        assert len(occurrences)==1 and occurrences[0]['state']=='completed',occurrences
+diff --git a/tests/test_subway_presentation.py b/tests/test_subway_presentation.py
+deleted file mode 100644
 --- a/tests/test_subway_presentation.py
 +++ /dev/null
 @@ -1,92 +0,0 @@
@@ -25560,6 +25615,8 @@
 -        assert post['body']['properties']['title']=='PO report'
 -        rows=post['body']['sheets'][0]['data'][0]['rowData'];assert rows[1]['values'][2]['userEnteredValue']=={'numberValue':5900}
 -        assert rows[2]['values'][1]['userEnteredValue']=={'numberValue':2}
+diff --git a/tests/test_subway_procurement_knowledge.py b/tests/test_subway_procurement_knowledge.py
+deleted file mode 100644
 --- a/tests/test_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,241 +0,0 @@
@@ -25804,6 +25861,8 @@
 -    assert vendor['source_id']==e['central_vendors'][0]['_id'] and vendor['target_id']==e['purchaseorders'][0]['vendorCode']
 -    assert all(m['authoritative'] is False for m in e['scenario_correspondences'])
 -    assert 'central store to finance location mapping not verified' in B['unresolved']
+diff --git a/tests/test_subway_procurement_runtime.py b/tests/test_subway_procurement_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_procurement_runtime.py
 +++ /dev/null
 @@ -1,60 +0,0 @@
@@ -25867,6 +25926,7 @@
 -    assert result['records']
 -    assert any(r['source_id'].startswith('subway_procurement_') for r in result['records'])
 -    assert all(r['scope']==dict(workspace_id='client-subway',owner_id='subway-client') for r in result['records'])
+diff --git a/tests/test_supplier_discovery.py b/tests/test_supplier_discovery.py
 --- a/tests/test_supplier_discovery.py
 +++ b/tests/test_supplier_discovery.py
 @@ -190,7 +190,7 @@
@@ -25878,6 +25938,8 @@
      def test_private_and_mixed_dns_are_rejected(self):
          for addresses in [['127.0.0.1'],['8.8.8.8','10.0.0.1']]:
              with patch('socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,443)) for ip in addresses]):
+diff --git a/tests/test_validation_repairs.py b/tests/test_validation_repairs.py
+deleted file mode 100644
 --- a/tests/test_validation_repairs.py
 +++ /dev/null
 @@ -1,116 +0,0 @@
@@ -25997,6 +26059,7 @@
 - assert ground_model_finding(w,entry,True)['blocking']
 - entry.update(check_type='input_binding');assert ground_model_finding(w,entry,False)['blocking']
 - entry['task_ids']=['unknown_task'];assert ground_model_finding(w,entry,True)['blocking']
+diff --git a/tests/test_workflow_queries.py b/tests/test_workflow_queries.py
 --- a/tests/test_workflow_queries.py
 +++ b/tests/test_workflow_queries.py
 @@ -120,43 +120,3 @@
@@ -26043,6 +26106,20 @@
 -    assert error.value.code=='DATA_QUERY_CONFLICT'
 -    foreign=WorkflowQueries(c.queries,c.jobs,auth('bob'),c.pin)
 -    assert foreign.pending_job({'query':plan()},'run:query') is None
+diff --git a/tests/test_workflow_query_integration.py b/tests/test_workflow_query_integration.py
+--- a/tests/test_workflow_query_integration.py
++++ b/tests/test_workflow_query_integration.py
+@@ -41,8 +41,7 @@
+     read=action('read','tool.workflow_data_query',[bind('output','query',action='query_plan',path=['query'])],['query_plan'])
+     base['actions'][:1]=[prepare,read]
+     seen=[]
+-    f.general.planner.provider=SimpleNamespace(plan_actions=lambda goal,ctx:(seen.append(deepcopy(ctx)) or base),
+-        review_requirements=lambda goal,projection:dict(issues=[],covered_requirements=[goal]))
++    f.general.planner.provider=SimpleNamespace(plan_actions=lambda goal,ctx:(seen.append(deepcopy(ctx)) or base))
+     model_inputs=[]
+     def factory(definition):
+         def transport(messages,cap,timeout):
+diff --git a/tests/test_workflow_readiness.py b/tests/test_workflow_readiness.py
 --- a/tests/test_workflow_readiness.py
 +++ b/tests/test_workflow_readiness.py
 @@ -51,90 +51,3 @@
@@ -26136,6 +26213,7 @@
 -    with s.store.transaction(write=False) as db:r=assess(s,w,a,db)
 -    assert calls==[query] and not r['ready']
 -    assert any(i['category']=='Missing source mapping' for i in r['issues'])
+diff --git a/workflow_api/action_bindings.py b/workflow_api/action_bindings.py
 --- a/workflow_api/action_bindings.py
 +++ b/workflow_api/action_bindings.py
 @@ -24,55 +24,6 @@
@@ -26236,6 +26314,8 @@
                      raise
                  source=value_schema(value)
                  violations=list(Draft202012Validator(target).iter_errors(value))
+diff --git a/workflow_api/action_budgets.py b/workflow_api/action_budgets.py
+deleted file mode 100644
 --- a/workflow_api/action_budgets.py
 +++ /dev/null
 @@ -1,38 +0,0 @@
@@ -26277,6 +26357,7 @@
 -        observed={key: budget[key] for key in ('max_llm_calls', 'max_tool_calls')},
 -        correction='Use the registered capability kind to allocate call allowances. Preserve requested actions, retry restrictions and plan/agent limits; never increase aggregate limits to evade validation.')
 -    raise error
+diff --git a/workflow_api/action_plans.py b/workflow_api/action_plans.py
 --- a/workflow_api/action_plans.py
 +++ b/workflow_api/action_plans.py
 @@ -55,7 +55,7 @@
@@ -26559,6 +26640,7 @@
      if doc.get('interaction_mode')=='goal':w['metadata']['goal_planning']=True
      if doc.get('overview_intent',{}).get('blocked_requirements'):
          w['metadata']['unresolved_requirements']=deepcopy(doc['overview_intent']['blocked_requirements'])
+diff --git a/workflow_api/agent_models.py b/workflow_api/agent_models.py
 --- a/workflow_api/agent_models.py
 +++ b/workflow_api/agent_models.py
 @@ -171,10 +171,6 @@
@@ -26621,6 +26703,7 @@
              error=RuntimeFailure('AGENT_OUTPUT_INVALID', 'The agent did not produce a safe schema-valid result.')
              error.invalid_model_output=True
              error.validation_field=validation_field
+diff --git a/workflow_api/automation.py b/workflow_api/automation.py
 --- a/workflow_api/automation.py
 +++ b/workflow_api/automation.py
 @@ -178,7 +178,7 @@
@@ -26722,6 +26805,7 @@
              if len(saved.get('automation_approvals',{}))>=self._policy(db,auth,saved)[0]['request']['limits']['max_actions_per_occurrence']:return False
          self._connection(auth,workflow['metadata']['google_connection_id'])
          self.service.runtime_runner.decide(dict(request_id='recurring_'+approval['approval_id'],idempotency_key='recurring_'+approval['approval_id'],payload=dict(approval_id=approval['approval_id'],workflow_id=run['workflow_id'],workflow_version=run['workflow_version'],decision='approved')),auth)
+diff --git a/workflow_api/business_investigations.py b/workflow_api/business_investigations.py
 --- a/workflow_api/business_investigations.py
 +++ b/workflow_api/business_investigations.py
 @@ -196,9 +196,7 @@
@@ -26735,6 +26819,7 @@
          run=dict(run_id='investigation_run_'+secrets.token_hex(12),workflow_id=workflow_id,workflow_revision=p['revision'],plan_sha256=p['plan_sha256'],
                   version_id=p['version_id'],knowledge_sha256=p['knowledge_sha256'],status='queued',node_states={n['id']:'pending' for n in p['graph']['nodes']},
                   edge_states={},outputs={},attempts={},node_inputs={},node_errors={},node_times={},invocations={},branches={},inputs=deepcopy(p['inputs']),assertions={},
+diff --git a/workflow_api/business_ontology_routes.py b/workflow_api/business_ontology_routes.py
 --- a/workflow_api/business_ontology_routes.py
 +++ b/workflow_api/business_ontology_routes.py
 @@ -361,7 +361,7 @@
@@ -26758,6 +26843,7 @@
  
      @app.post('/business-ontology/v1/investigations/plans/{workflow_id}/runs')
      async def investigation_run(workflow_id:str,request:Request):return await call(investigations.create_run,workflow_id,await body(request))
+diff --git a/workflow_api/business_planning.py b/workflow_api/business_planning.py
 --- a/workflow_api/business_planning.py
 +++ b/workflow_api/business_planning.py
 @@ -119,12 +119,6 @@
@@ -26786,6 +26872,8 @@
          return annotate(value, resolutions)
      candidates = []
      selected = sorted([c for c in snapshot['concepts'] if c['module_id'] in matched and (concept_ids is None or c['id'] in concept_ids)], key=lambda c: (-score(c), c['id']))[:18]
+diff --git a/workflow_api/calendar_recovery.py b/workflow_api/calendar_recovery.py
+deleted file mode 100644
 --- a/workflow_api/calendar_recovery.py
 +++ /dev/null
 @@ -1,70 +0,0 @@
@@ -26859,6 +26947,7 @@
 -    recovery=compile_review(service.business_composition,auth,request,_overview=overview)
 -    result=dict(version='overview-intent-v1',request_key=body['request_key'],state='prepared',workspace=deepcopy(auth['subject']),intent=overview['route'],composition_id=recovery['composition_id'],schedule=None,questions=[],communication_review=review_lines(communication)+['Calendar-only recovery. The confirmed email will not be resent.'])
 -    return router._save(auth,body['request_key'],body,result)
+diff --git a/workflow_api/capability_contracts.py b/workflow_api/capability_contracts.py
 --- a/workflow_api/capability_contracts.py
 +++ b/workflow_api/capability_contracts.py
 @@ -74,22 +74,3 @@
@@ -26884,6 +26973,8 @@
 -
 -def fulfills(requirement,capability):
 -    return operation_of(capability) in REQUIRED_OPERATIONS.get(requirement,set())
+diff --git a/workflow_api/checked_execution.py b/workflow_api/checked_execution.py
+deleted file mode 100644
 --- a/workflow_api/checked_execution.py
 +++ /dev/null
 @@ -1,54 +0,0 @@
@@ -26941,6 +27032,8 @@
 -  if not reviewer or reviewer.get('decision')!='allow' or reviewer.get('subject')!={'workspace_id':scope['workspace_id'],'subject_id':item['reviewer']} or 'workflow.approve' not in reviewer.get('permissions',[]) or not set(item['required_roles'])&set(reviewer.get('roles',[])):continue
 -  consents.append({**item,'approver':reviewer})
 - return adapter.execution_assignments_for_run(workflow,auth,consents) if hasattr(adapter,'execution_assignments_for_run') else adapter.execution_assignments(workflow,auth)
+diff --git a/workflow_api/communication_intent.py b/workflow_api/communication_intent.py
+deleted file mode 100644
 --- a/workflow_api/communication_intent.py
 +++ /dev/null
 @@ -1,162 +0,0 @@
@@ -27106,6 +27199,8 @@
 -        result=reader.execute(None,{'limit':100},'owned-calendar-metadata',monotonic()+10)
 -        return [(item['calendar_id'],item['name'] or ('Primary calendar' if item['primary'] else 'Unnamed calendar')) for item in result['calendars'] if item.get('access_role') in ('owner','writer')]
 -    except RuntimeFailure:return []
+diff --git a/workflow_api/communication_timing.py b/workflow_api/communication_timing.py
+deleted file mode 100644
 --- a/workflow_api/communication_timing.py
 +++ /dev/null
 @@ -1,64 +0,0 @@
@@ -27173,6 +27268,7 @@
 -    if datetime.fromisoformat(record['values']['calendar_event_start']['dateTime']).timestamp()<=now:
 -        raise RuntimeFailure('CALENDAR_REVIEW_TIME_PASSED','The reading-session time has passed. Choose a new time; no Calendar action was sent.',409)
 -    return deepcopy(record['values'])
+diff --git a/workflow_api/composition_presentation.py b/workflow_api/composition_presentation.py
 --- a/workflow_api/composition_presentation.py
 +++ b/workflow_api/composition_presentation.py
 @@ -1,6 +1,5 @@
@@ -27307,6 +27403,7 @@
          if not failure['retry_eligible']:return dict(eligible=False,reason='The service could not identify a recoverable failure. Inspect its diagnostic reference before retrying.' if failure['category']=='internal_execution_failure' else 'Resolve the evidence, knowledge or authorization issue and prepare a new workflow.',failure=failure)
          if run.get('lease_until',0)>clock:return dict(eligible=False,reason='Waiting for the previous worker lease to expire.',failure=failure)
          if clock-run['created_at']>=workflow['execution_policy']['limits']['timeout_seconds']:return dict(eligible=False,reason='The original execution deadline has expired. Start a new run.',failure=failure)
+diff --git a/workflow_api/data_queries.py b/workflow_api/data_queries.py
 --- a/workflow_api/data_queries.py
 +++ b/workflow_api/data_queries.py
 @@ -377,23 +377,13 @@
@@ -27353,6 +27450,7 @@
                  self.slot_available.notify_all()
  
      def _execute(self, auth, body, identity, *, saved_snapshot=None, deadline=None):
+diff --git a/workflow_api/data_query_control.py b/workflow_api/data_query_control.py
 --- a/workflow_api/data_query_control.py
 +++ b/workflow_api/data_query_control.py
 @@ -72,9 +72,8 @@
@@ -27367,6 +27465,7 @@
                          return
              self.thread = Thread(target=monitor, name='builder-query-heartbeat', daemon=True)
              self.thread.start()
+diff --git a/workflow_api/data_query_jobs.py b/workflow_api/data_query_jobs.py
 --- a/workflow_api/data_query_jobs.py
 +++ b/workflow_api/data_query_jobs.py
 @@ -46,7 +46,6 @@
@@ -27556,6 +27655,7 @@
          finally:
              policy_resolver.reset(policy_marker)
          return True
+diff --git a/workflow_api/execution_actions.py b/workflow_api/execution_actions.py
 --- a/workflow_api/execution_actions.py
 +++ b/workflow_api/execution_actions.py
 @@ -50,16 +50,7 @@
@@ -27696,6 +27796,7 @@
          if output.get('status') in ('failed','error','rejected'):deny('Connector did not confirm the operation.','ACTION_RECEIPT_INVALID')
          if 'spreadsheet_id' in output and 'spreadsheet_url' in output:
              from urllib.parse import urlsplit
+diff --git a/workflow_api/execution_preferences.py b/workflow_api/execution_preferences.py
 --- a/workflow_api/execution_preferences.py
 +++ b/workflow_api/execution_preferences.py
 @@ -4,10 +4,9 @@
@@ -27778,6 +27879,8 @@
          current.update(revision=current['revision']+1,updated_at=datetime.now(timezone.utc).isoformat(),reviewed_by=auth['subject']['subject_id'])
          db.execute('INSERT INTO workspace_settings VALUES(?,?,?,?) ON CONFLICT(workspace,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
              (auth['subject']['workspace_id'],key(auth,wid,version,aid),json.dumps(current),current['updated_at']))
+diff --git a/workflow_api/finance_observation_projection.py b/workflow_api/finance_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/finance_observation_projection.py
 +++ /dev/null
 @@ -1,126 +0,0 @@
@@ -27907,6 +28010,7 @@
 -      'finance_generation_join':False,'sales_traffic_equivalence':False}}
 -    if sales.authority._json_size(out)>256*1024:fail('DATA_QUERY_LIMIT')
 -    return out
+diff --git a/workflow_api/goal_inputs.py b/workflow_api/goal_inputs.py
 --- a/workflow_api/goal_inputs.py
 +++ b/workflow_api/goal_inputs.py
 @@ -89,16 +89,6 @@
@@ -27988,6 +28092,7 @@
          for path,key in [(['calendar_id'],'primary_calendar_id'),(['event','start'],'calendar_event_start'),(['event','end'],'calendar_event_end')]:
              if path[0]=='event' and operation not in ('calendar.create','calendar.update'):continue
              if key not in values or any(b['target'][:len(path)]==path or path[:len(b['target'])]==b['target'] for b in bindings):continue
+diff --git a/workflow_api/live_providers.py b/workflow_api/live_providers.py
 --- a/workflow_api/live_providers.py
 +++ b/workflow_api/live_providers.py
 @@ -61,9 +61,6 @@
@@ -28051,9 +28156,18 @@
      if procurement_settings:
          from .procurement import install
          procurement_worker = install(app, procurement_settings, env, client, model, auth)
+diff --git a/workflow_api/main.py b/workflow_api/main.py
 --- a/workflow_api/main.py
 +++ b/workflow_api/main.py
-@@ -245,9 +245,6 @@
+@@ -129,6 +129,7 @@
+             from runtime.observability import shutdown_observer
+             shutdown_observer(workflow_service.runtime_runner.runtime.observer)
+ 
++
+     def error(code, message, status):
+         result = workflow_service.failure(request_reference.get() or f'req_{uuid4().hex}', ApiFailure(code, message, status))
+         return JSONResponse(result, status_code=status, headers={'Cache-Control': 'no-store'})
+@@ -256,9 +257,6 @@
                  result = await run_in_threadpool(workflow_service.handle, body, auth, read_cursor=request.query_params.get('cursor'))
              else:
                  result = await run_in_threadpool(workflow_service.handle, body, auth)
@@ -28063,7 +28177,7 @@
              return JSONResponse(result, status_code=result['status'])
          except RuntimeFailure as exc:
              return error(exc.code, str(exc), exc.status)
-@@ -301,6 +298,10 @@
+@@ -312,6 +310,10 @@
      @app.put('/workflows/{workflow_id}/versions/{version}')
      async def save(workflow_id: str, version: int, request: Request):
          return await dispatch(request, 'save_workflow_version', {'workflow_id': workflow_id, 'workflow_version': version})
@@ -28074,7 +28188,7 @@
  
      @app.post('/workflows/{workflow_id}/approve')
      async def approve(workflow_id: str, request: Request):
-@@ -472,22 +473,6 @@
+@@ -483,22 +485,6 @@
              return error(exc.code, str(exc), exc.status)
          except ValueError:
              return error('INVALID_REQUEST', 'Use a JSON object.', 400)
@@ -28097,6 +28211,8 @@
  
      @app.get('/runs/{run_id}/recovery')
      async def recovery(run_id: str, request: Request):
+diff --git a/workflow_api/ontology_package_adapter.py b/workflow_api/ontology_package_adapter.py
+deleted file mode 100644
 --- a/workflow_api/ontology_package_adapter.py
 +++ /dev/null
 @@ -1,300 +0,0 @@
@@ -28400,6 +28516,8 @@
 -        item={'id':sha([CROSS_VERSION,pinned['fixture_sha256'],self.page]),'evidence':payload,'answer':answer}
 -        if len(canonical(item).encode())>80000:fail('ONTOLOGY_EVIDENCE_LIMIT')
 -        return [item]
+diff --git a/workflow_api/operations_observation_projection.py b/workflow_api/operations_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/operations_observation_projection.py
 +++ /dev/null
 @@ -1,153 +0,0 @@
@@ -28556,6 +28674,7 @@
 -        'uem_included':False,'business_decisions_closed':0,'remaining_business_decisions':22}}
 -    if shared.authority._json_size(out)>256*1024:fail('DATA_QUERY_LIMIT')
 -    return out
+diff --git a/workflow_api/overview_automation.py b/workflow_api/overview_automation.py
 --- a/workflow_api/overview_automation.py
 +++ b/workflow_api/overview_automation.py
 @@ -10,7 +10,6 @@
@@ -28749,6 +28868,7 @@
                  if not intent.get('query'): failure('Review an exact query before scheduling.')
                  schema['properties']['query'] = {'const':deepcopy(intent['query'])}
                  if intent.get('temporal_pin'): schema[ANNOTATION] = deepcopy(intent['temporal_pin'])
+diff --git a/workflow_api/planning_defaults.py b/workflow_api/planning_defaults.py
 --- a/workflow_api/planning_defaults.py
 +++ b/workflow_api/planning_defaults.py
 @@ -66,25 +66,3 @@
@@ -28777,6 +28897,7 @@
 -
 -from .query_intent import GUIDANCE as QUERY_INTENT_GUIDANCE
 -GUIDANCE += ' ' + QUERY_INTENT_GUIDANCE
+diff --git a/workflow_api/planning_jobs.py b/workflow_api/planning_jobs.py
 --- a/workflow_api/planning_jobs.py
 +++ b/workflow_api/planning_jobs.py
 @@ -122,11 +122,7 @@
@@ -28801,6 +28922,8 @@
              self.log_failure(row[0],request,exc,correlation=correlation)
              result = self.service.failure(request.get('request_id','req_planning'), exc)
          except Exception as exc:
+diff --git a/workflow_api/procurement_domain_projection.py b/workflow_api/procurement_domain_projection.py
+deleted file mode 100644
 --- a/workflow_api/procurement_domain_projection.py
 +++ /dev/null
 @@ -1,160 +0,0 @@
@@ -28964,6 +29087,8 @@
 -    else:ref('REL0070' if member=='budgetreservations' else 'REL0078',top,value(doc,'prId',int,True))
 -    return nodes,observations
 -
+diff --git a/workflow_api/procurement_reference_preview.py b/workflow_api/procurement_reference_preview.py
+deleted file mode 100644
 --- a/workflow_api/procurement_reference_preview.py
 +++ /dev/null
 @@ -1,456 +0,0 @@
@@ -29423,6 +29548,8 @@
 -    if fingerprint(sidecar) != initial_hash:
 -        _fail('SOURCE_VERSION_STALE', 409)
 -    return result
+diff --git a/workflow_api/query_intent.py b/workflow_api/query_intent.py
+deleted file mode 100644
 --- a/workflow_api/query_intent.py
 +++ /dev/null
 @@ -1,168 +0,0 @@
@@ -29594,6 +29721,7 @@
 -            raise ApiFailure(code,'An explicit count by a recorded field requires a grouped COUNT(*) query; bounded detail rows cannot fulfil that request.',422,
 -                details=dict(requirement='grouped_count',candidate_fields=[dict(dataset_id=did,field_id=fid) for did,fid in possible],
 -                    constraint='Preserve the original population, filters and relationships; these candidates identify structural count coverage only, not authority or a verified semantic mapping.'))
+diff --git a/workflow_api/readiness.py b/workflow_api/readiness.py
 --- a/workflow_api/readiness.py
 +++ b/workflow_api/readiness.py
 @@ -7,8 +7,8 @@
@@ -30003,6 +30131,7 @@
 -        correction='No configuration change was needed. Retain the existing runtime checks.',
 -        method='deterministic_confirmation',resource=', '.join(ids),reconciled_check=entry['check_type'])
 -    return result
+diff --git a/workflow_api/review_actions.py b/workflow_api/review_actions.py
 --- a/workflow_api/review_actions.py
 +++ b/workflow_api/review_actions.py
 @@ -15,11 +15,6 @@
@@ -30028,6 +30157,8 @@
          review=service.registry_adapter.review(workflow,auth)
          # Submission requests review; it does not grant approval. Pending tool
          # approvals must be reviewable without accepting denied/missing grants.
+diff --git a/workflow_api/run_entry.py b/workflow_api/run_entry.py
+deleted file mode 100644
 --- a/workflow_api/run_entry.py
 +++ /dev/null
 @@ -1,131 +0,0 @@
@@ -30162,6 +30293,7 @@
 -            # remains blocked and can be retried explicitly through Run.
 -            continue
 -    return results
+diff --git a/workflow_api/runtime_bindings.py b/workflow_api/runtime_bindings.py
 --- a/workflow_api/runtime_bindings.py
 +++ b/workflow_api/runtime_bindings.py
 @@ -6,7 +6,7 @@
@@ -30173,6 +30305,8 @@
  
  
  class RuntimeBindings:
+diff --git a/workflow_api/sales_observation_projection.py b/workflow_api/sales_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/sales_observation_projection.py
 +++ /dev/null
 @@ -1,215 +0,0 @@
@@ -30391,6 +30525,7 @@
 -    for record in records:validate_record(record)
 -    return {'version':profile['version'],'revision':fingerprint(records),'records':records,'mapping_sha256':MAPPING_SHA,
 -            'policy':'observed source attributes only; no canonical KPI, crosswalk, join or runtime grant'}
+diff --git a/workflow_api/service.py b/workflow_api/service.py
 --- a/workflow_api/service.py
 +++ b/workflow_api/service.py
 @@ -165,8 +165,7 @@
@@ -30467,6 +30602,8 @@
              workflow['status'] = 'approved' if action == 'approve' else 'published'
              assignments = self.registry_adapter.execution_assignments(workflow, auth)
              for agent in workflow['agents']:
+diff --git a/workflow_api/simpsons_planning.py b/workflow_api/simpsons_planning.py
+deleted file mode 100644
 --- a/workflow_api/simpsons_planning.py
 +++ /dev/null
 @@ -1,378 +0,0 @@
@@ -30848,6 +30985,7 @@
 -            and (overview.get('requested_intent') or {}).get('intent_type')=='recurring'):
 -        return 'Automation not prepared — '+title
 -    return title
+diff --git a/workflow_api/source_freshness.py b/workflow_api/source_freshness.py
 --- a/workflow_api/source_freshness.py
 +++ b/workflow_api/source_freshness.py
 @@ -14,7 +14,7 @@
@@ -30859,6 +30997,8 @@
      value['refresh_available']=value['refresh_available'] is True
      return value
  
+diff --git a/workflow_api/subway_assessments.py b/workflow_api/subway_assessments.py
+deleted file mode 100644
 --- a/workflow_api/subway_assessments.py
 +++ /dev/null
 @@ -1,223 +0,0 @@
@@ -31085,6 +31225,7 @@
 - 'budgets':['_id','site','financialYear','utilizedAmount','availableBudgetCost','reservedAmount','status'],
 - 'locations':['_id','code','name'],
 - 'purchaserequests':['_id','prNumber','prDate','site','createdBy','items','status','approvalId','isParentPR','legacyAllocationUnresolved']}
+diff --git a/workflow_api/subway_automation.py b/workflow_api/subway_automation.py
 --- a/workflow_api/subway_automation.py
 +++ b/workflow_api/subway_automation.py
 @@ -30,7 +30,6 @@
@@ -31162,6 +31303,8 @@
 -    from .subway_queries import INPUT
 -    query=deepcopy(INPUT);query[ANNOTATION]=pin.get('query_scope',{})
 -    check_query(query,{'query':inputs['query']},workflow,run,queries,auth)
+diff --git a/workflow_api/subway_dataset_lifecycle.py b/workflow_api/subway_dataset_lifecycle.py
+deleted file mode 100644
 --- a/workflow_api/subway_dataset_lifecycle.py
 +++ /dev/null
 @@ -1,356 +0,0 @@
@@ -31521,6 +31664,8 @@
 -    async def cleanup(dataset_id:str,request:Request):return await call(request,'cleanup',dataset_id)
 -    @app.post('/business-ontology/v1/subway/datasets/{dataset_id}/restore')
 -    async def restore(dataset_id:str,request:Request):return await call(request,'restore',dataset_id)
+diff --git a/workflow_api/subway_demo_assessment.py b/workflow_api/subway_demo_assessment.py
+deleted file mode 100644
 --- a/workflow_api/subway_demo_assessment.py
 +++ /dev/null
 @@ -1,93 +0,0 @@
@@ -31617,6 +31762,8 @@
 -    report['modeled_rule_summary']={s:sum(r['outcome']==s for r in report['results']) for s in ('PASS','FAIL','INSUFFICIENT_EVIDENCE','NOT_APPLICABLE')}
 -    report['modeled_policy_results']=[dict(rule_id=r['id'],outcomes={s:sum(v['rule_id']==r['id'] and v['outcome']==s for v in report['results']) for s in ('PASS','FAIL','INSUFFICIENT_EVIDENCE','NOT_APPLICABLE')}) for r in rules()]
 -    return report
+diff --git a/workflow_api/subway_demo_data.py b/workflow_api/subway_demo_data.py
+deleted file mode 100644
 --- a/workflow_api/subway_demo_data.py
 +++ /dev/null
 @@ -1,57 +0,0 @@
@@ -31677,6 +31824,8 @@
 -    document=dict(dataset_id=DATASET,revision=1,scope=dict(workspace_id=SCOPE[0],owner_id=SCOPE[1]),label=LABEL,mode='modeled_demonstration',as_of=POLICY['as_of'],policy=POLICY,records=records)
 -    document['sha256']=digest(document)
 -    return document
+diff --git a/workflow_api/subway_demonstration.py b/workflow_api/subway_demonstration.py
+deleted file mode 100644
 --- a/workflow_api/subway_demonstration.py
 +++ /dev/null
 @@ -1,213 +0,0 @@
@@ -31893,6 +32042,7 @@
 -    q=DemoQueries(real,auth,pin['dataset_id'])
 -    if pin!=q.demo_context:raise ApiFailure('SUBWAY_DEMO_STALE','The reviewed demo dataset pin changed.',409)
 -    return q
+diff --git a/workflow_api/subway_documents.py b/workflow_api/subway_documents.py
 --- a/workflow_api/subway_documents.py
 +++ b/workflow_api/subway_documents.py
 @@ -36,7 +36,7 @@
@@ -31914,6 +32064,8 @@
          resolved = load(scope, snapshot)
          if resolved:
              sources.update(resolved['sources'])
+diff --git a/workflow_api/subway_presentation.py b/workflow_api/subway_presentation.py
+deleted file mode 100644
 --- a/workflow_api/subway_presentation.py
 +++ /dev/null
 @@ -1,78 +0,0 @@
@@ -31995,6 +32147,8 @@
 -            if field in result['event']:
 -                result['event'][field] = compact(result['event'][field])
 -    return result
+diff --git a/workflow_api/subway_procurement.py b/workflow_api/subway_procurement.py
+deleted file mode 100644
 --- a/workflow_api/subway_procurement.py
 +++ /dev/null
 @@ -1,320 +0,0 @@
@@ -32318,6 +32472,7 @@
 -        readiness=dict(optional_missing_rules=[rid for rid in definition['optional_rules'] if rid not in evaluated or 'INSUFFICIENT_EVIDENCE' in evaluated[rid]],outcome='INSUFFICIENT_EVIDENCE' if missing else 'FAIL' if failed else 'PASS',missing_rules=missing,failed_rules=failed,required_rules=definition['required_rules'],optional_rules=definition['optional_rules']),
 -        provenance=dict(mode='modeled_scenario' if scenario else 'source_records',official_policy_result=False,operational_effects=False),
 -        limitations=deepcopy(bundle['unresolved']),evidence_hashes={col:[dict(id=r.get('_id'),sha256=record_digest(r)) for r in rows] for col,rows in evidence.items()})
+diff --git a/workflow_api/subway_queries.py b/workflow_api/subway_queries.py
 --- a/workflow_api/subway_queries.py
 +++ b/workflow_api/subway_queries.py
 @@ -188,26 +188,6 @@
@@ -32443,6 +32598,8 @@
   service.runtime_runner.connectors['subway_documents']=SubwayDocuments(queries)
 - from .subway_assessments import SubwayAssessments
 - service.runtime_runner.connectors['subway_assess']=SubwayAssessments(queries)
+diff --git a/workflow_api/subway_query_jobs.py b/workflow_api/subway_query_jobs.py
+deleted file mode 100644
 --- a/workflow_api/subway_query_jobs.py
 +++ /dev/null
 @@ -1,97 +0,0 @@
@@ -32543,6 +32700,7 @@
 -            error=job.get('error') or dict(code='DATA_QUERY_CANCELLED',message='The owning workflow stopped.')
 -            raise ApiFailure(error['code'],error['message'],409)
 -        return self.jobs.result(auth,job['job_id'],_workflow=True)
+diff --git a/workflow_api/workflow_adaptive.py b/workflow_api/workflow_adaptive.py
 --- a/workflow_api/workflow_adaptive.py
 +++ b/workflow_api/workflow_adaptive.py
 @@ -74,44 +74,6 @@
@@ -32764,6 +32922,7 @@
                      if getattr(exc,'status_code',None) in (429,503):
                          failures=current['adaptive'].get('provider_failures',0)+1
                          current['adaptive']['provider_failures']=failures
+diff --git a/workflow_api/workflow_knowledge.py b/workflow_api/workflow_knowledge.py
 --- a/workflow_api/workflow_knowledge.py
 +++ b/workflow_api/workflow_knowledge.py
 @@ -41,7 +41,6 @@
@@ -32817,6 +32976,7 @@
      elif item.get('verified_receipt'):
          # Native mapped readers return a records envelope, not query rows.
          for record in output.get('records',[]):
+diff --git a/workflow_api/workflow_queries.py b/workflow_api/workflow_queries.py
 --- a/workflow_api/workflow_queries.py
 +++ b/workflow_api/workflow_queries.py
 @@ -9,9 +9,6 @@

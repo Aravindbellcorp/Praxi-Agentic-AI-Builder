@@ -13,6 +13,7 @@ os.environ['CREWAI_DISABLE_TELEMETRY'] = 'true'
 os.environ['CREWAI_STORAGE_DIR'] = str(Path(__file__).resolve().parents[1] / '.local/crewai')
 from crewai.llms.base_llm import BaseLLM
 from registry.safety import reject_secrets
+from registry.contracts import RegistryError
 from jsonschema import Draft202012Validator
 from .service import RuntimeFailure
 
@@ -82,11 +83,26 @@ class BoundedLLM(BaseLLM):
                     (completion_cap is not None and actual_output > completion_cap) or self.clock() - self.started > self.limits['timeout_seconds']):
                 raise RuntimeFailure('MODEL_USAGE_EXCEEDED', 'The provider response exceeded the reserved usage or duration.')
             if self.token_policy=='provider':self.record_usage(actual_input,actual_output)
-            reject_secrets(text)
+            def guard_output(value):
+                try:
+                    reject_secrets(value)
+                except RegistryError as rejected:
+                    # This is generated-content rejection, not a provider outage.
+                    # Never retain rejected text, matched values or exception bodies.
+                    if self.token_policy=='bounded':self.record_usage(actual_input,actual_output)
+                    failure=RuntimeFailure('MODEL_OUTPUT_SAFETY_DENIED', 'Generated content failed the mandatory safety check.')
+                    failure.invalid_model_output=True
+                    failure.validation_field='output'
+                    failure.model_diagnostic=dict(exception_type='RegistryError',validation_stage='output_safety',
+                        registry_code=rejected.code if rejected.code in {'SENSITIVE_DATA_DETECTED','INVALID_REQUEST'} else 'POLICY_REJECTION')
+                    failure.usage=dict(self.actual_usage)
+                    raise failure from None
+            guard_output(text)
             try:
                 output = json.loads(text)
             except (ValueError, TypeError):
                 raise RuntimeFailure('MODEL_OUTPUT_INVALID_JSON', 'The provider did not return a complete JSON object.') from None
+            guard_output(output)
             violations = list(Draft202012Validator(self.output_schema).iter_errors(output))
             if violations:
                 failure = RuntimeFailure('MODEL_OUTPUT_SCHEMA_INVALID', 'The provider JSON did not satisfy the required schema.')
@@ -103,6 +119,12 @@ class BoundedLLM(BaseLLM):
                     self.record_usage(observed['input_tokens'],observed['output_tokens'])
                 exc.usage=dict(self.actual_usage)
             raise
+        except RegistryError as rejected:
+            failure=RuntimeFailure('MODEL_POLICY_DENIED', 'The model request failed a mandatory policy check.')
+            failure.model_diagnostic=dict(exception_type='RegistryError',
+                registry_code=rejected.code if rejected.code in {'SENSITIVE_DATA_DETECTED','INVALID_REQUEST'} else 'POLICY_REJECTION')
+            if self.token_policy=='provider':failure.usage=dict(self.actual_usage)
+            raise failure from None
         except Exception as exc:
             # SDK exception bodies can contain prompts, credentials or responses.
             # Keep only class and allowlisted status, never str(exc).

@@ -1,0 +1,135 @@
+PHASE 1 DEPLOYED WITH EXPLICIT ACCEPTANCE LIMITATIONS.
+
+Praxi final stabilization Phase 1 — factual acceptance report
+Final deployment: 28 Nov 2026 12:12:48 IST (2026-11-28T06:42:48.849796+00:00 UTC).
+Application: https://praxi.bellcorpstudio.com/login
+Release: final-phase1-evidence-20261128T062833Z
+Evidence directory: /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z
+
+CONFIRMED ISSUES AND ROOT CAUSES
+1. Shared API/worker persistence was wrong: the active search-timing release used a release-local store with 0 revisions and 0 runs. The intended original store has 85,189 revisions and 85,196 runs. The retired store contained only migrations, worker health and a mail cursor; it was preserved and backed up, not merged or deleted.
+2. Subway investigation health could remain unavailable after a historical exception because successful idle polls never cleared current health. Idle polling also acquired a writer every second. The old outer handler discarded exception details; the original historical exception type cannot be reconstructed reliably. The stale-health/idle-writer defects were reproduced and corrected; no active persistent failure remains in final verification.
+3. The outcome evaluator applied investigation-only coverage fields to native purchasing assessments and connected query checkpoints. The historical Purchasing Exceptions run actually contains 470 rule receipts: 448 satisfied, 15 unsatisfied, 6 not applicable and 1 missing. Connected query graph outputs/checkpoints required deduplication and scoped receipt validation.
+4. Expired-lease recovery could try to emit a second terminal invocation event. It now records a run-level recovery blocker while retaining the original terminal event.
+5. Development cryptography was 50.0.2 while the approved lock and production environment use 46.0.7. Development was synchronized to the lock; the lock and production dependencies were not upgraded.
+6. Disk pressure was real. Historical backups were preserved with lossless gzip and verified decompressed SHA-256. Only redundant uncompressed backup artifacts and this task's interrupted temporary backup were removed. Current live databases were never deleted or replaced.
+
+IMPLEMENTATION
+- Explicit shared database pins in systemd for API and worker; separate tenant paths retained. Guarded startup rejects missing/unapproved/malformed SQLite paths and schemas, opens required databases without create, and logs effective engine/path or a sanitized rejection code. Deployment verifies physical database identities and source/metadata hashes.
+- Investigation polls are read-only when idle; claims/expiry are rechecked under the existing transaction. Health distinguishes idle, processing, degraded, deferred contention and persistent unavailable states. Structured historical failures retain exception type, source/function, job/workspace/run identifiers where available, retryability and UTC failure time.
+- Preserved FIFO writer admission, WAL mode, 3-second bounded lock waiting, transaction deadlines, atomic events, cancellation/ownership, Registry assignment refresh and public-search timing fixes. No transaction-body replay was added.
+- Dependency producer existence/order/type checks and runtime completed-producer checks stop invalid dispatch. Persisted graph and delegated-result references validate scope, invocation identity and digests. Shared contract authority/version remains execution-invocation-v1.
+- Evidence labels now understand actual native assessment and query contracts, require completed scoped receipts for connected query evidence, and reject partial/tampered/failed/foreign results. Read projections correct historical labels without rewriting historical execution or effect records. Business gaps remain distinct from technical completion.
+- Existing logging infrastructure extended; no new telemetry platform, framework, broker, service, database migration or frontend implementation.
+Files modified: planner/validation.py, runtime/delegation.py, runtime/graph.py, runtime/history.py, runtime/recovery.py, runtime/service.py, scripts/release_gate.py, shared/operational_logging.py, workflow_api/composition_execution.py, workflow_api/investigation_jobs.py, workflow_api/main.py, workflow_api/storage.py, workflow_api/worker_control.py, scripts/inspect_stabilization.py, tests/test_final_phase1.py, docs/Praxi_Final_Stabilization_Phase1_Acceptance.txt
+
+TESTING — COUNTS ARE SEPARATE EXECUTIONS AND OVERLAP
+- Final shared mandatory backend gate: 164 passed, 2 pre-existing variant-specific fixture skips, 0 failed. Isolated PostgreSQL: 6 passed.
+- Final Simpsons mandatory backend gate: 167 passed, 0 skipped, 0 failed. Isolated PostgreSQL: 6 passed.
+- Final Subway mandatory backend gate: 166 passed, 0 skipped, 0 failed. Isolated PostgreSQL: 6 passed.
+- Final focused configuration/health/reference/evidence checks: 25 passed, 0 failed, 0 skipped.
+- Additional focused corroboration before the final evaluator-only correction: 20 worker/contention/approval/uncertain-effect tests passed; 16 lease/foundation checks passed. The final mandatory gates include the affected core paths.
+- One extra legacy repository evidence-integration selection had 50 passed and 1 failed: tests/test_action_evidence_references.py::test_completed_evidence_dependency_executes_through_real_runtime uses separate query and runtime fixture stores and fails with no such table: runtime_runs before provider execution. It is not reported as passing. Ad-hoc fixture-isolation attempts also failed and were not acceptance evidence. The actual deployed single-store path passed both genuine live workflows.
+- Initial disk-related failures and stale/unapplied-source gate attempts were retained as superseded evidence and never used to authorize activation. The expired-lease failure was corrected and its focused regression passed.
+Exact final gate invocations (BUILDER_TEST_POSTGRES_DSN was loaded from the private postgres-dsn.txt for a disposable Unix-socket test cluster):
+  cd /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/shared/app
+  /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/venv/bin/python scripts/release_gate.py --variant shared --postgres --evidence /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/shared-gates-final
+  cd /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/simpsons/app
+  /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/venv/bin/python scripts/release_gate.py --variant simpsons --postgres --evidence /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/simpsons-gates-final
+  cd /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/subway/app
+  /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/venv/bin/python scripts/release_gate.py --variant subway --postgres --evidence /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/subway-gates-final
+  cd /home/raf/agentic-ai-builder
+  .venv-integrations/bin/python -m pytest -q tests/test_final_phase1.py --tb=short --disable-warnings
+  .venv-integrations/bin/python scripts/check_dependency_locks.py
+  .venv-integrations/bin/python -m pip check
+All architecture, contract, dependency, lock, backend and isolated PostgreSQL gate checks passed. Python 3.12.3 was retained. The disposable test PostgreSQL was stopped; production PostgreSQL was not modified.
+Not performed: entire repository suite, unchanged frontend rebuild/tests, production PostgreSQL migration, long production load soak, real email/Calendar/Sheet write tests, or authenticated public-browser acceptance. Public HTTPS and authenticated direct backend checks were performed.
+
+DEPLOYMENT AND DATA PRESERVATION
+Repository HEAD: d9ea95c58e66707d655c998917c6a2ea88e99c56 plus an explicitly recorded uncommitted stabilization overlay and preserved tenant variants; this is not a claim that deployed source equals an unmodified Git commit.
+Overlay SHA-256: 796be5630c8f3682083f7dcc9dd154bbadf365cb877a6efec488ec6b3c409bcc
+Manifest SHA-256: bc3da58367742067de057dc900a4a6f78165f1e295d4440fbe6ab1e63a003c03
+Exact per-file source hashes: /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/manifest-final.json
+Source-map digest shared: ea22678966232caf6fe4d80a40f003db3a6e313982e1c7b31c1b17b7726636a6
+Source-map digest simpsons: 15b1ba6c17cc898b58ee2a7a1d625dd83a020dee4d0d1d9988a658465d054016
+Source-map digest subway: c5b8c8cde451336e9a3dfc0772234c6b0cbcc6a64990a0f382c1f12e39f41634
+Deployed agentic-builder-backend.service: PID 713371; /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/shared/app
+Deployed agentic-builder-worker.service: PID 713372; /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/shared/app
+Deployed agentic-builder-simpsons.service: PID 713373; /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/simpsons/app
+Deployed agentic-builder-subway.service: PID 713374; /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/subway/app
+Frontend process/build unchanged; login HTTPS returned 200, unauthenticated app redirected to login and unauthenticated backend session returned 401. Foreign/unsigned tenant assertions were rejected.
+Persistence:
+  Shared API and worker: /home/raf/agentic-ai-builder/.local/workflows.sqlite3
+  Simpsons: /home/raf/agentic-ai-builder/.local/tenants/simpsons/workflows.sqlite3
+  Subway: /home/raf/agentic-ai-builder/.local/tenants/subway/workflows.sqlite3
+All are existing WAL databases with unchanged physical identities. Tenant launchers load their private config files; startup logs verify the effective path and require_existing=true. Shared pins are visible directly in the systemd process environment.
+Original shared 85,189 revisions and 85,196 runs remain. Its authenticated API lists 14 current workflow heads and 85,196 runs; revision count is distinct from workflow-head count. A current shared worker heartbeat is in the intended database.
+15 fresh consistent private database backups passed full integrity checks and lossless-compression SHA verification, including the retired empty store, all three main stores, legacy/native connector stores and both tenants' Google effect/resource journals.
+Schedule request fingerprints, ontology/binding counts and all pre-existing runtime effects were preserved. Provider-effect rows were compared exactly against the predeployment backups: shared generic 25, native procurement 281, Simpsons 73 and Subway 108; all unchanged. Shared reply jobs remain 3 completed; no catch-up reply job or new external-effect entry appeared.
+Observed free storage after verified lossless compression of historical backups: 12.8 GiB.
+Current shared/Simpsons/Subway investigation workers: idle, recent last_success and heartbeat, last_error=null. Final service-PID logs contained 0 SQLite contention events, 0 runtime dispatch failures and 0 investigation failures during verification. Older error records remain inspectable.
+Rollback reference: /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/rollback-source-only.py. It removes only this release's source overrides and retains the authoritative shared database pins. It never restores databases over newer activity.
+
+LIVE VERIFICATION
+SIMPSONS:
+  Workflow cw_88abfa1bfec254121d374b65 version 1
+  Run run_2838322aadd348e9aeb461b4f7c09212
+  Correlation phase1_final_simpsons_c1a4d9a00a0a03497256
+  Technical completed; evidence_validity=true; business_outcome=supported; business_rule_validity=not_evaluated (no applicable procurement/authorization rule was claimed passed by this factual count query); external effects=0.
+  Persisted output references: run_2838322aadd348e9aeb461b4f7c09212:f7f20f06-b0ad-47ed-8540-8f0d412ec167:output, run_2838322aadd348e9aeb461b4f7c09212:649da309-0a9b-42a6-ae48-d13e420217bd:output, run_2838322aadd348e9aeb461b4f7c09212:c62ca0cc-03e0-400e-802e-d1a3a919a104:output
+  Sanitized correlated log lines captured: 143
+SUBWAY:
+  Workflow cw_7189e69079525eeb0a0afc9d version 1
+  Run run_ac9a2ac1c0b7470cb56d1cc650db9759
+  Correlation phase1_final_subway_458ce59461d1799dcd0e
+  Technical completed; evidence_validity=true; business_outcome=supported; business_rule_validity=not_evaluated (no applicable procurement/authorization rule was claimed passed by this factual count query); external effects=0.
+  Persisted output references: run_ac9a2ac1c0b7470cb56d1cc650db9759:41bcd8b6-9502-4b8f-81cc-216c3b13f1c3:output, run_ac9a2ac1c0b7470cb56d1cc650db9759:7ae64698-1543-4049-8628-11b9bb9ed840:output, run_ac9a2ac1c0b7470cb56d1cc650db9759:8e2a118c-cb67-416e-89b0-065b5e3cdd00:output
+  Sanitized correlated log lines captured: 148
+Simpsons source-wide ticket counts: CLOSED 5,745; OPENED 41; RESOLVED 24; total 5,810. Coverage is complete and the grouped counts equal the actual query's matched_rows. This is source-wide ticket evidence, not an engine-only classification.
+The exact requested engine-only manager prompt was prepared as workflow cw_91ffcf6107b47e012ee30f0d but correctly blocked before run creation: The query has no verified engine-specific predicate or mapping. It counts the entire authorized tickets dataset, so it cannot produce the required engine-only population count. The workflow correctly discloses this limitation, but that is not fulfilment of the original scoped requirement.
+Subway: 8 modeled POs, 5 status/currency groups; every count and totalAmount sum matched an independent Decimal aggregation of the authorized stored source. Currency codes were kept separate: code 1 approved 4 / 11800, approval_in_progress 1 / 3540, rejected 1 / 3776; code 2 approved 1 / 4012 and approval_in_progress 1 / 4248. This is dataset subway-demonstration-v1 revision 1, not independently verified current production purchasing activity.
+Investigation worker: actual job investigation_job_9a141d15bf92ac0f35450bec succeeded operationally. Composition composition_af3d8889e865b57359dc6f6a returned needs_input / REQUIRED_RESOURCE_INPUT for a Sheets-read resource. It was preparation only, not a completed business investigation; no external action was executed. Current worker idle health was independently verified after final startup.
+Historical Purchasing Exceptions run run_97eea2506ab3402aacff106a60a5dc65 still has technical completed, 10 completed invocation contracts and 3 recorded completed effects. Its current read projection is evidence_validity=true, business_rule_validity=evaluated_with_gaps, business_outcome=qualified and result_summary=partial. Original records were not rewritten or rerun.
+
+UNCERTAIN EFFECTS — EXPLICITLY FROZEN, NOT CLAIMED SUCCESSFUL
+- Simpsons run_a064cc14e80e4dd180a2c4bec30edb49 / publish_sheet_report: runtime submitted and provider journal started. Original reviewed-input fingerprint matches the journal. A partial spreadsheet observation exists, but verification through current owner/Registry checks was blocked with WORKFLOW_DELETED. An authorized operator must review that original workflow/resource authority and inspect the observed provider file before supported reconciliation; no automatic continuation or replacement Sheet was attempted.
+- Subway run_e58b7d209c0d482e87d35d7fd48a5585 / publish_review_sheet: runtime submitted, provider journal started, matching reviewed-input fingerprint, no observed provider Sheet ID. Operator must establish the original provider outcome from authoritative evidence; do not create another Sheet to resolve uncertainty.
+- Older shared connector journal key 958f02a76244bc47242a31fd1b2951e1b98120f49bfbcc3ab934fb29d1c5ada2; payload fingerprint 1fe42ce9a9ce79036643e75c49fab9124dd2efc5aa73a5f0a15c3db526a7bfb7. No completed receipt or verified operation provenance. An exact-key search of 83 legacy connector runs found no matching direct operation reference. Identify original tool/effect provenance and inspect authoritative provider evidence before reconciliation. The journal already rejects replay of the same key.
+- Older shared connector journal key 0593c32a381934f18a7baebcf58bd910bb6e21f3d40af26e39f2f6451241272b; payload fingerprint 8875dab6d59c3e5a44d190cc389ca0dba0b2329686fa02787e47d10bceb2f6b9. No completed receipt or verified operation provenance. An exact-key search of 83 legacy connector runs found no matching direct operation reference. Identify original tool/effect provenance and inspect authoritative provider evidence before reconciliation. The journal already rejects replay of the same key.
+Inspect exact evidence in uncertain-effects-inspection.json, simpsons-provider-readonly.json and legacy-shared-uncertain-intents.json in the private release directory. No uncertain record was deleted, manually marked successful or replayed.
+
+MANAGER ACCEPTANCE
+A. Authorized administration: run the read-only diagnostic commands below. Confirm shared revisions=85189, runs=85196, fresh active worker heartbeat and both shared services' startup logs naming the original shared database. Confirm existing workflow/run history in the app/API.
+B. Log in as Simpsons, open Overview and enter:
+   Count engine complaint tickets grouped by recorded status and prepare an evidence-backed report using all matching authorized records. Do not perform external actions.
+   Expected current limitation: the generated plan needs an authoritative engine-population predicate/mapping; it must not relabel all tickets as engine-only. The verified available read path is:
+   Count all authorized records in the tickets dataset grouped by recorded status and prepare an evidence-backed report. Do not perform external actions.
+   Inspect the final Simpsons workflow/run identifiers above and the 5,810-record source-wide result.
+C. Log in as Subway, open Overview and enter:
+   Analyze purchase-order counts and total values by status and currency using all authorized records. Prepare an evidence-backed report without performing external actions.
+   Run and inspect the report, complete coverage, source/result references, separate currency codes, and explicit modeled dataset provenance. The verified snapshot has the five groups listed above.
+D. Inspect the recorded Purchasing Exceptions run above. Expect technical completed plus a qualified/partial business outcome and evaluated_with_gaps. Do not rerun its historical delivery actions; use a read-only copy or mocked provider resources for future execution tests.
+E. Actual backend commands (from /home/raf/agentic-ai-builder):
+   systemctl is-active agentic-builder-backend agentic-builder-worker agentic-builder-simpsons agentic-builder-subway agentic-builder-frontend
+   systemctl show agentic-builder-backend agentic-builder-worker agentic-builder-simpsons agentic-builder-subway -p WorkingDirectory -p ExecStart -p MainPID
+   python3 scripts/inspect_stabilization.py --database .local/workflows.sqlite3
+   python3 scripts/inspect_stabilization.py --database .local/tenants/simpsons/workflows.sqlite3
+   python3 scripts/inspect_stabilization.py --database .local/tenants/subway/workflows.sqlite3
+   rg "database.configuration.validated" /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/{shared,simpsons,subway}/app/.local/logs/builder-*.txt
+   rg --fixed-strings 'phase1_final_simpsons_c1a4d9a00a0a03497256' /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/simpsons/app/.local/logs/builder-*.txt
+   rg --fixed-strings 'phase1_final_subway_458ce59461d1799dcd0e' /home/raf/agentic-ai-builder/.local/final-phase1-evidence-20261128T062833Z/subway/app/.local/logs/builder-*.txt
+   .venv-integrations/bin/python -m pytest -q tests/test_final_phase1.py tests/test_investigation_jobs.py tests/test_sqlite_writer_contention.py tests/test_unified_execution.py --tb=short --disable-warnings
+   .venv-integrations/bin/python scripts/check_dependency_locks.py
+   .venv-integrations/bin/python -m pip check
+   For the older shared journal, use a read-only SQLite connection to .local/connector-extension/effects.sqlite3 and SELECT key,fingerprint,state FROM effects WHERE state!='completed'; full identified keys are above. No reconciliation endpoint is a read-only diagnostic: POST /runs/{id}/reconcile-sheet can resume remaining actions and requires an operator decision.
+Authenticated backend endpoints actually verified: GET /session, /worker-health, /workflows, /runs, /data-sources, /execution-adapters and /runs/{id}. Tenant endpoints require the existing signed client identity. Do not expose proxy secrets or copy them into browser requests.
+
+REMAINING WORK / ACCEPTANCE LIMITATIONS
+- Review an authoritative engine-population predicate before claiming engine-only Simpsons totals; the exact generated engine-only plan was blocked, while source-wide reads succeeded.
+- Resolve the four frozen historical provider intents using authoritative provider evidence and the original authorization context; no blind replay.
+- Align the extra legacy split-store query test fixture; it is not production topology and was not counted as passing.
+- Authenticated public-browser manager acceptance and write-provider acceptance were not performed. The manager can test the deployed app at the URL above.
+- Reserved Phase 2 work remains unimplemented: comprehensive domain/import cleanup, OpenTelemetry startup/expanded metrics and any separately approved production PostgreSQL migration decision.
+
+Final status: PHASE 1 DEPLOYED WITH EXPLICIT ACCEPTANCE LIMITATIONS.
+This is the targeted final stabilization Phase 1 report, not a claim that the entire roadmap is complete.

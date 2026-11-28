@@ -309,7 +309,77 @@ def evaluate_run(run, workflow, now):
     failed_nodes=[nid for nid,state in run.get('node_states',{}).items() if state=='failed']
     rules=[rule for r in records for e in r.get('source_evidence',[]) for rule in e.get('rule_results',[])]
     # Successful execution is separate from a supported business conclusion.
-    evidence_valid=all(c.get('conclusion_ready',False) for c in coverage) if coverage else None
+    validity = []
+    # Connected query tools persist evidence on graph outputs rather than child
+    # task checkpoints. Consume only their completed, scoped invocation receipts.
+    nodes = {n['node_id']: n for n in workflow.get('nodes', [])}
+    query_results = {}
+    for step, value in run.get('outputs', {}).items():
+        if not isinstance(value, dict) or not value.get('query_id') or not isinstance(value.get('coverage'), dict):
+            continue
+        query_results[value['query_id']] = digest(value)
+        ref = run.get('output_references', {}).get(step, {})
+        receipt = run.get('execution_contracts', {}).get(ref.get('invocation_id'), {})
+        result = receipt.get('result', {})
+        scope = value.get('scope', {})
+        trusted = (nodes.get(step, {}).get('kind') == 'tool'
+                   and run.get('node_states', {}).get(step) == 'completed'
+                   and ref.get('workspace_id') == run.get('workspace_id')
+                   and ref.get('run_id') == run.get('run_id') and ref.get('step_id') == step
+                   and ref.get('output_digest') == digest(value)
+                   and receipt.get('request', {}).get('kind') == 'tool'
+                   and result.get('status') == 'completed' and result.get('output_digest') == digest(value)
+                   and result.get('workspace_id') == run.get('workspace_id')
+                   and result.get('run_id') == run.get('run_id') and result.get('step_id') == step
+                   and scope.get('workspace_id') == run.get('workspace_id')
+                   and scope.get('owner_id') == run.get('subject_id'))
+        c = value['coverage']
+        nested = value.get('result', {})
+        query = nested.get('executed_plan') or run.get('frozen_inputs', {}).get(step, {}).get('payload', {}).get('query')
+        aggregate_valid = c.get('aggregate_complete') is True or (isinstance(query, dict) and not query.get('metrics'))
+        sources = value.get('sources') or nested.get('sources')
+        validity.append(bool(trusted and sources and c.get('complete_scan') is True
+                             and aggregate_valid and c.get('has_more') is False
+                             and type(c.get('returned_rows')) is int
+                             and c['returned_rows'] == c.get('total_result_rows')))
+    rule_gaps = False
+    for result in records:
+        c = result.get('coverage')
+        if not c:continue
+        if result.get('query_id') in query_results:
+            # Connected-action checkpoints add only a completion marker to the
+            # same immutable query output. Do not reinterpret its coverage as
+            # an unrelated investigation contract.
+            payload = {k:v for k,v in result.items() if k != 'state'}
+            if result.get('state') != 'completed' or digest(payload) != query_results[result['query_id']]:
+                validity.append(False)
+            continue
+        if 'conclusion_ready' in c:
+            validity.append(c['conclusion_ready'] is True)
+        elif result.get('assessment_id') and isinstance(result.get('report'), dict):
+            # Native assessment contracts expose population coverage and actual
+            # rule receipts, rather than the investigation conclusion_ready flag.
+            report = result['report']
+            receipts = report.get('results', [])
+            rules.extend(r for r in receipts if isinstance(r, dict) and r.get('rule_id'))
+            readiness = report.get('readiness', {})
+            rule_gaps = rule_gaps or bool(readiness.get('missing_rules') or readiness.get('failed_rules')
+                                         or any(r.get('missing_facts') for r in receipts if isinstance(r, dict)))
+            validity.append(bool(c.get('population_assessment_complete') is True
+                                 and report.get('evidence_hashes') and receipts
+                                 and all(isinstance(r, dict) and r.get('rule_id') and r.get('record_sha256') for r in receipts)))
+        else:
+            # Unknown evidence contracts are explicitly unknown, never invalid
+            # merely because an unrelated schema field is absent.
+            validity.append(None)
+    evidence_valid = False if False in validity else None if not validity or None in validity else True
+    business_outcome = 'qualified' if evidence_valid is True and rule_gaps else 'supported' if evidence_valid is True else 'not_verified'
+    from shared.operational_logging import log_event
+    import logging
+    log_event(logging.getLogger(__name__), 'evidence.outcome.evaluated', run_id=run.get('run_id'),
+              workspace_id=run.get('workspace_id'), status=business_outcome,
+              error_code='EVIDENCE_INVALID' if evidence_valid is False else None)
+
     for attempt in run.get('recovery_history',[]):
         needed=set(attempt['affected_tasks'])
         attempt['verified_success']=bool(status=='completed' and needed<=set(checkpoints) and
@@ -317,9 +387,10 @@ def evaluate_run(run, workflow, now):
     for attempt in run.get('recovery_history',[]):
         if attempt.get('automatic'):
             attempt['verified_success']=bool(all(run.get('node_states',{}).get(t)=='completed' for t in attempt['affected_tasks']))
-    return dict(requested_outcome=workflow.get('description',''),achieved_outcome='partial' if status=='completed' and failed_nodes else status,
+    return dict(requested_outcome=workflow.get('description',''),achieved_outcome='partial' if status=='completed' and (failed_nodes or evidence_valid is False or rule_gaps) else status,
                 execution_status=status, failed_step_count=len(failed_nodes),
-                evidence_validity=evidence_valid,business_rule_validity=('evaluated_with_gaps' if evidence_valid is False else 'evaluated') if rules else 'not_evaluated',
+                evidence_validity=evidence_valid,business_outcome=business_outcome,
+                business_rule_validity=('evaluated_with_gaps' if evidence_valid is False or rule_gaps else 'evaluated') if rules else 'not_evaluated',
                 tool_success_count=sum(len(r.get('tool_results',[])) for r in records)+sum(n['kind']=='tool' and run.get('node_states',{}).get(n['node_id'])=='completed' for n in workflow['nodes']),
                 tool_failure_count=sum(bool(f.get('source_or_tool')) for f in run.get('classified_failures',[])),
                 failure_count=max(len(failed_nodes),len(run.get('classified_failures',[]))),recovery_attempts=len(run.get('recovery_history',[])),

@@ -43,7 +43,14 @@ def public_run(runtime, db, run, auth):
     result['safety'] = dict(error_code=run.get('error_code'), cancellation=run.get('cancellation'), usage=run.get('usage', {}).get('workflow', {}), uncertain_effects=run.get('uncertain_effects', []), effective_policy=runtime.governance.effective(run, db), policy_revision=runtime.governance.read(db, run['workspace_id'])['revision'])
     workflow = runtime.store.get(db,run['workspace_id'],run['workflow_id'],run['workflow_version']) or {}
     result['workflow_name']=workflow.get('name') or run['workflow_id']
-    result['result_summary']=(run.get('outcome_evaluation') or {}).get('achieved_outcome') or run.get('error_code')
+    evaluation=run.get('outcome_evaluation') or {}
+    if run.get('status') in TERMINAL and workflow and run.get('task_checkpoints'):
+        from copy import deepcopy
+        from .recovery import evaluate_run
+        # Read projection only: keep the original execution/effect journal intact.
+        evaluation=evaluate_run(deepcopy(run),workflow,run.get('finished_at') or run['created_at']+evaluation.get('duration_seconds',0))
+    result['result_summary']=evaluation.get('achieved_outcome') or run.get('error_code')
+    result['outcome_evaluation']={k:evaluation[k] for k in ('execution_status','achieved_outcome','evidence_validity','business_rule_validity','business_outcome') if k in evaluation}
     metadata=workflow.get('metadata',{})
     plan=metadata.get('connected_action_plan') or {}
     result['composition_id']=plan.get('composition_id') or ('composition_'+run['workflow_id'][3:] if run['workflow_id'].startswith('cw_') else None)

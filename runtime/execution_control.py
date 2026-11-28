@@ -34,6 +34,9 @@ class InvocationCapacity:
         self.abandoned = set()
         self.rejected = 0
         self.closed = False
+        self.completed_calls = 0
+        self.failed_calls = 0
+        self.call_seconds = 0.0
 
     def acquire(self):
         with self.lock:
@@ -48,8 +51,11 @@ class InvocationCapacity:
         with self.lock:
             if identity in self.active:self.abandoned.add(identity)
 
-    def settle(self, identity):
+    def settle(self, identity, *, duration=0, failed=False):
         with self.lock:
+            self.completed_calls += 1
+            self.failed_calls += int(failed)
+            self.call_seconds += max(0, duration)
             self.active.discard(identity)
             self.abandoned.discard(identity)
             self.slots.release()
@@ -58,7 +64,11 @@ class InvocationCapacity:
         with self.lock:
             return dict(limit=self.limit, in_flight=len(self.active), outstanding_after_caller_exit=len(self.abandoned),
                         capacity_exhaustions=self.rejected, queued=0, accepting=not self.closed,
-                        scope='process', remote_termination_supported=False)
+                        scope='process', remote_termination_supported=False,
+                        settled_calls=self.completed_calls, failed_calls=self.failed_calls,
+                        error_rate=self.failed_calls/self.completed_calls if self.completed_calls else 0,
+                        total_call_seconds=self.call_seconds,
+                        mean_call_seconds=self.call_seconds/self.completed_calls if self.completed_calls else 0)
 
     def close(self):
         with self.lock:self.closed = True
@@ -106,6 +116,7 @@ def guarded_call(check, invoke, *, timeout, timeout_code, cancel=None, capacity=
     _execution_check.reset(token)
 
     def execute():
+        failed = False
         try:
             check_execution()
             if time.monotonic() >= deadline:
@@ -113,9 +124,10 @@ def guarded_call(check, invoke, *, timeout, timeout_code, cancel=None, capacity=
             value = invoke()
             result.put((True, value))
         except BaseException as error:
+            failed = True
             result.put((False, error))
         finally:
-            capacity.settle(identity)
+            capacity.settle(identity, duration=time.monotonic()-started, failed=failed)
             log_event(log, 'execution.provider.settled', status='settled', duration_ms=round((time.monotonic()-started)*1000,3))
 
     thread = Thread(target=lambda: context.run(execute), name='runtime-bounded-invocation', daemon=True)

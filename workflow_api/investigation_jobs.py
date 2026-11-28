@@ -1,5 +1,10 @@
 """Durable owner-scoped UI jobs; never replay interrupted paid invocations."""
 import json
+import logging
+from pathlib import Path
+from shared.operational_logging import log_event
+
+LOG = logging.getLogger(__name__)
 import secrets
 from threading import Event,Thread
 import time
@@ -89,17 +94,57 @@ class InvestigationJobs:
             items.append(dict(workflow_id=p['workflow_id'],display_name=meta.get('name') or display_title(p),objective=p['objective'],created_at=p['created_at'],node_count=len(p['graph']['nodes']),run_id=r['run_id'] if r else None,status=r['status'] if r else 'planned'))
         return dict(items=items,jobs=[self.public(json.loads(r[0])) for r in jobs])
 
+    def _healthy(self, state):
+        previous = self.health['state']
+        self.health.update(state=state, last_success=now(), last_error=None, consecutive_failures=0)
+        if previous != state:
+            log_event(LOG, 'investigation.worker.health', status=state, component='InvestigationJobs')
+
+    def _failure(self, exc, **identifiers):
+        tb = exc.__traceback__
+        while tb and tb.tb_next:tb = tb.tb_next
+        code = getattr(exc, 'code', None) or 'INVESTIGATION_WORKER_FAILED'
+        # Exception messages and provider payloads never enter diagnostics.
+        detail = dict(error_code=code, exception_type=type(exc).__name__,
+                      source_file=Path(tb.tb_frame.f_code.co_filename).name if tb else __file__.split('/')[-1],
+                      function_name=tb.tb_frame.f_code.co_name if tb else 'tick',
+                      retryable=bool(getattr(exc, 'retryable', False)),
+                      component='InvestigationJobs', failure_timestamp=now(), **identifiers)
+        failures = self.health.get('consecutive_failures', 0) + 1
+        state = 'deferred' if code == 'DATABASE_BUSY' else 'unavailable' if failures >= 3 else 'degraded'
+        self.health.update(state=state, last_error=code, last_failure=detail, consecutive_failures=failures)
+        log_event(LOG, 'investigation.worker.failed', level=logging.WARNING if state == 'deferred' else logging.ERROR,
+                  status=state, **detail)
+
+    def poll(self):
+        try:
+            return self.tick()
+        except Exception as exc:
+            self._failure(exc)
+            return False
+
     def tick(self):
+        # Idle polling must not compete with API/runtime writers. Recheck all
+        # candidates under the existing serialized claim transaction below.
+        with self.store.transaction(write=False) as db:
+            pending = db.execute("SELECT 1 FROM business_investigation_jobs WHERE state='queued' OR (state='running' AND deadline<?) LIMIT 1", (self.clock(),)).fetchone()
+        if not pending:
+            self._healthy('idle')
+            return False
         with self.store.transaction() as db:
             for w,o,j,raw in db.execute("SELECT workspace,owner,job_id,document FROM business_investigation_jobs WHERE state='running' AND deadline<?",(self.clock(),)).fetchall():
                 d=json.loads(raw);d.update(state='failed',updated_at=now(),error=dict(code='INVESTIGATION_INTERRUPTED',message='Work was interrupted. Inspect the saved run before explicitly resuming; it was not automatically replayed.'))
                 db.execute('UPDATE business_investigation_jobs SET state=?,claim=NULL,document=? WHERE workspace=? AND owner=? AND job_id=?',('failed',canonical(d),w,o,j))
             row=db.execute("SELECT workspace,owner,job_id,document FROM business_investigation_jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
-            if not row:return False
+            if not row:
+                self._healthy('idle')
+                return False
             w,o,j,raw=row;d=json.loads(raw);token=secrets.token_hex(16)
             cursor=db.execute("UPDATE business_investigation_jobs SET state='running',claim=?,deadline=? WHERE workspace=? AND owner=? AND job_id=? AND state='queued'",(token,self.clock()+360,w,o,j))
             if cursor.rowcount!=1:return False
             d.update(state='running',updated_at=now());db.execute('UPDATE business_investigation_jobs SET document=? WHERE workspace=? AND owner=? AND job_id=?',(canonical(d),w,o,j))
+        self.health.update(state='processing')
+        log_event(LOG, 'investigation.job.started', status='processing', workspace_id=w, job_id=j, run_id=d.get('run_id'), component='InvestigationJobs')
         try:
             auth=self.resolve(w,o)
             if not auth or auth['subject']!={'workspace_id':w,'subject_id':o}:fail('Current job authority is unavailable.','INVESTIGATION_DENIED',403)
@@ -123,11 +168,13 @@ class InvestigationJobs:
                 result=self.service.execute(auth,d['run_id'],{},d['kind']=='resume');d['workflow_id']=result['workflow_id']
             d.update(state='succeeded',error=None)
         except Exception as exc:
+            self._failure(exc, workspace_id=w, job_id=j, investigation_id=d.get('workflow_id'), run_id=d.get('run_id'))
             d.update(state='failed',error=dict(code=getattr(exc,'code','INVESTIGATION_JOB_FAILED'),message=getattr(exc,'message',str(exc))[:700] if getattr(exc,'code',None) else 'Investigation work failed. Inspect the saved run and current source/model configuration.'))
         d['updated_at']=now()
         with self.store.transaction() as db:
             db.execute('UPDATE business_investigation_jobs SET state=?,document=?,claim=NULL,deadline=NULL WHERE workspace=? AND owner=? AND job_id=? AND claim=?',(d['state'],canonical(d),w,o,j,token))
-        self.health.update(state='ready',last_success=now(),last_error=d['error']['code'] if d['error'] else None)
+        if d['error'] is None:self._healthy('ready')
+        log_event(LOG, 'investigation.job.finished', status=d['state'], workspace_id=w, job_id=j, run_id=d.get('run_id'), error_code=d['error']['code'] if d['error'] else None, component='InvestigationJobs')
         return True
 
     def start(self):
@@ -135,9 +182,7 @@ class InvestigationJobs:
         self.stop_event.clear()
         def work():
             while not self.stop_event.is_set():
-                try:
-                    if not self.tick():self.stop_event.wait(1)
-                except Exception:self.health.update(state='unavailable',last_error='INVESTIGATION_WORKER_FAILED');self.stop_event.wait(1)
+                if not self.poll():self.stop_event.wait(1)
         self.thread=Thread(target=work,daemon=True,name='investigation-jobs');self.thread.start()
 
     def stop(self):

@@ -166,7 +166,15 @@ class GraphRunner:
         run['node_states'][node_id] = 'failed' if error_code else 'completed'
         if output is not None:
             reject_secrets(output)
-            run['outputs'][node_id] = output
+            run['outputs'][node_id] = deepcopy(output)
+            if not error_code:
+                iid = run.get('node_invocations', {}).get(node_id)
+                entry = run.get('execution_contracts', {}).get(iid, {})
+                run.setdefault('output_references', {})[node_id] = dict(
+                    workspace_id=run['workspace_id'], run_id=run['run_id'], step_id=node_id,
+                    invocation_id=iid, schema_version=entry.get('result', {}).get('schema_version', 'workflow-v1'),
+                    registered_version=entry.get('request', {}).get('registered_version', str(workflow['version'])),
+                    output_digest=digest(output), source_lineage=deepcopy(entry.get('result', {}).get('source_lineage', {})))
         edges = self.outgoing(workflow, node_id)
         if outcome is not None and not any(edge.get('outcome') == outcome for edge in edges):
             raise RuntimeFailure('UNMATCHED_BRANCH', 'No declared successor matches the selected outcome.')
@@ -226,7 +234,10 @@ class GraphRunner:
             entry=run.get('action_instances',{}).get(node_id)
             if entry is not None:entry.update(state='blocked' if blocked else 'failed',error_code=code,external_effect_status='requires_reconciliation' if code in {'UNKNOWN_INVOCATION_RESULT','SMTP_DELIVERY_UNCERTAIN','POST_INVOCATION_REVALIDATION_FAILED','ACTION_EFFECT_UNVERIFIED'} else 'failed',retry_decision='explicit_review_required')
             run['node_states'][node_id] = 'blocked' if blocked else 'failed'
-            self.runtime.event(db, run, 'node.failed', {'node_id': node_id, 'invocation_id': run.get('node_invocations', {}).get(node_id), 'error_code': code, 'status': 'blocked' if blocked else 'failed'})
+            iid=run.get('node_invocations', {}).get(node_id)
+            event='run.recovery_blocked' if iid in run.get('invocation_outcomes', {}) else 'node.failed'
+            self.runtime.event(db, run, event, {'node_id': node_id, 'invocation_id': iid,
+                'error_code': code, 'status': 'blocked' if blocked else 'failed'})
         self.runtime.event(db, run, 'runtime.denied', {'error_code': code})
         if run.get('adaptive',{}).get('kind')=='workflow-investigation':
             # Known validation failures have no uncertain external effect. Let
@@ -267,6 +278,29 @@ class GraphRunner:
 
     @staticmethod
     def params(node, run, workflow=None, *, now=None):
+        # Resolve only completed persisted producers in this run/workspace.
+        # Legacy saved runs without references retain compatibility; new runs
+        # require references created atomically with successful node completion.
+        config = node.get('configuration', {})
+        if 'input' not in config:
+            from .handoffs import output_sources
+            for expression in config.get('input_mapping', {}).values():
+                sources, dynamic = output_sources(expression, (n['node_id'] for n in (workflow or {}).get('nodes', [])) if workflow else run.get('outputs', {}))
+                if dynamic:
+                    raise RuntimeFailure('DEPENDENCY_REFERENCE_INVALID', 'Use explicit producer fields in input mappings.')
+                for source in sources:
+                    if run.get('node_states', {}).get(source) != 'completed' or source not in run.get('outputs', {}):
+                        raise RuntimeFailure('DEPENDENCY_OUTPUT_UNAVAILABLE', 'The selected branch has no successful producer result.')
+                    ref = run.get('output_references', {}).get(source)
+                    if ref is None:
+                        if run.get('result_reference_version'):
+                            raise RuntimeFailure('RESULT_REFERENCE_INVALID', 'The producer result reference is missing.')
+                        continue
+                    if (ref.get('schema_version') not in {'workflow-v1','execution-invocation-v1'}
+                            or ref.get('workspace_id') != run.get('workspace_id') or ref.get('run_id') != run.get('run_id')
+                            or ref.get('step_id') != source or ref.get('invocation_id') != run.get('node_invocations', {}).get(source)
+                            or ref.get('output_digest') != digest(run['outputs'][source])):
+                        raise RuntimeFailure('RESULT_REFERENCE_INVALID', 'Producer result scope or integrity validation failed.')
         frozen = run.get('frozen_inputs', {}).get(node['node_id'])
         if frozen is not None:
             if digest(frozen['payload']) != frozen['payload_digest']:

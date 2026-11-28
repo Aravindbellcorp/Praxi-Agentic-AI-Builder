@@ -83,7 +83,18 @@ def validate_output_mappings(workflow: dict[str, Any], tool_schemas: dict[str, A
                 path.reverse()
                 source = nodes.get(path[0])
                 if source is None:
-                    continue  # Ordinary graph-reference validation reports this.
+                    raise PlannerFailure('OUTPUT_PRODUCER_NOT_FOUND', 'Map outputs from an existing producer step.',
+                                         field=f'nodes.{node["node_id"]}.configuration.input_mapping.{name}')
+                if 'edges' in workflow:
+                    ancestors, pending = set(), [node['node_id']]
+                    while pending:
+                        target = pending.pop()
+                        for edge in workflow['edges']:
+                            if edge['target'] == target and edge['source'] not in ancestors:
+                                ancestors.add(edge['source']); pending.append(edge['source'])
+                    if source['node_id'] == node['node_id'] or source['node_id'] not in ancestors:
+                        raise PlannerFailure('OUTPUT_DEPENDENCY_ORDER_INVALID', 'The output producer must precede this step on the graph.',
+                                             field=f'nodes.{node["node_id"]}.configuration.input_mapping.{name}')
                 is_tool = source['kind'] == 'tool'
                 schema = tool_schemas.get(source.get('tool_id'), {}) if is_tool else agents.get(source.get('agent_id'), {}).get('output_schema', {})
                 for depth, field in enumerate(path[1:]):

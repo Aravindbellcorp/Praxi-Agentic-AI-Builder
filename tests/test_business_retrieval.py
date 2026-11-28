@@ -68,10 +68,12 @@ def retrieval(knowledge,tmp_path):
             for (r,name),fields in groups.items():
                 if r!=role:continue
                 fields['_id']=dict(name='_id',types=['string'])
-                datasets.append(dict(dataset_id='dataset:'+name,name=name,fields=list(fields.values())))
+                datasets.append(dict(dataset_id='dataset:'+name,name=name,schema=None,database=role,kind='collection',
+                    discovery_method='declared',constraints=[],indexes=[],sample_count=0,
+                    fields=[{**field,'field_id':'dataset:'+name+':'+field['name'],'discovery_method':'declared'} for field in fields.values()]))
             secret=manager.cipher.encrypt(json.dumps(dict(engine='mongodb',database=role)).encode()).decode()
             db.execute('UPDATE data_source_connections SET secret=? WHERE connection_id=?',(secret,role))
-            db.execute('INSERT INTO data_source_snapshots VALUES (?,?,?)',(role,1,json.dumps(dict(datasets=datasets))))
+            db.execute('INSERT INTO data_source_snapshots VALUES (?,?,?)',(role,1,json.dumps(dict(datasets=datasets,coverage='declared',warnings=[]))))
     reader=Reader();current=deepcopy(a)
     service=BusinessRetrieval(f,manager,lambda *args:current,reader)
     return SimpleNamespace(f=f,s=service,a=a,old=old,version=result['version_id'],snapshot=snapshot,reader=reader,current=current,manager=manager)

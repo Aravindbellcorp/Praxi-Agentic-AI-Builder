@@ -396,7 +396,10 @@ class DelegationSession:
             run['delegation_states'][node_id] = 'completed'
             if self.composition.active and not decision:
                 task = self.composition.tasks[agent['agent_id']]
-                run.setdefault('task_checkpoints', {})[task['task_id']] = dict(node_id=node_id, agent_id=agent['agent_id'], result=deepcopy(output), completed_at=self.runtime.clock())
+                run.setdefault('task_checkpoints', {})[task['task_id']] = dict(node_id=node_id, agent_id=agent['agent_id'], result=deepcopy(output), completed_at=self.runtime.clock(),
+                    result_ref=dict(workspace_id=run['workspace_id'],run_id=run['run_id'],step_id=node_id,
+                                    invocation_id=invocation_id,output_digest=digest(output),
+                                    output_schema_digest=digest(agent['output_schema']),schema_version='execution-invocation-v1'))
             self.runtime.event(db, run, 'agent.decision' if decision else 'node.completed', {
                 'node_id': node_id, 'invocation_id': invocation_id, 'output': snapshot(output),
                 **({'action': output['action'], 'explanation': output['reason']} if decision else {'explanation': reason})})
@@ -585,17 +588,8 @@ class DelegationSession:
                     results.append(dict(task_id=checkpoint['node_id'], agent_id=agent_id, result=deepcopy(checkpoint['result'])))
             count = len(results)
 
-        # Inventory compiler v1 assigns only external-risk research to this
-        # coordinator. Its sole child already returns the exact business output;
-        # inventory ranking and delivery belong to subsequent deterministic nodes.
-        children = list(self.children.values())
-        passthrough = (
-            self.workflow.get('metadata', {}).get('inventory_report_compiler') == 1
-            and len(children) == 1
-            and children[0]['output_schema'] == self.master['output_schema']
-            and set(self.master['output_schema'].get('properties', {})) == {'external_risks'}
-            and set(children[0].get('capabilities', [])) == {'web_search', 'read_public_page'}
-        )
+        passthrough, required = self.runtime.workflows.runtime_hooks.delegation_policy(
+            self.workflow, self.master, self.children.values())
 
         def collect(wait=False):
             for task, future in list(pending):
@@ -606,7 +600,6 @@ class DelegationSession:
 
         for round_number in range(1, self.config['max_rounds'] + 1):
             # Reserve the final turn for synthesis, with every child result.
-            required=set(self.workflow.get('metadata',{}).get('procurement_required_reviews',[]))
             scheduled={r['agent_id'] for r in results}|{t['agent_id'] for t,_ in pending}
             join_required=bool(required) and required<=scheduled and count>=self.config['max_tasks']
             once=self.single_query_readers()

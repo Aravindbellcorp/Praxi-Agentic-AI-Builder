@@ -13,7 +13,7 @@ import time
 
 _context = ContextVar('builder_log_context', default={})
 _lock = threading.Lock()
-_FIELDS = frozenset('event status component request_id correlation_id workspace_id run_id step_id invocation_id parent_invocation_id attempt operation_id duration_ms error_code exception_type input_ref output_ref record_count payload_digest source_file source_line function_name state_version http_status method database_category database_code transaction_write'.split())
+_FIELDS = frozenset('event status component request_id correlation_id workspace_id run_id step_id invocation_id parent_invocation_id attempt operation_id duration_ms error_code exception_type input_ref output_ref record_count payload_digest source_file source_line function_name state_version http_status method database_category database_code transaction_write database_identity require_existing job_id investigation_id retryable failure_timestamp'.split())
 _NAMESPACES = ('runtime', 'workflow_api', 'planner', 'registry', 'connector_extension', 'shared')
 
 

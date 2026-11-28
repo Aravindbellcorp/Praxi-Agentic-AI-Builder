@@ -33,7 +33,7 @@ class WorkerSupervisor:
                 for worker in [*(self.workers if allowed else []),*self.parallel_workers]:
                     state=getattr(worker,'health',None)
                     if isinstance(state,dict):
-                        document={key:state[key] for key in ('state','last_success','last_error','selected','advanced','deferred','denied','failed','capacity') if key in state}
+                        document={key:state[key] for key in ('state','last_success','last_error','selected','advanced','deferred','denied','failed','capacity','last_failure','consecutive_failures') if key in state}
                         document['heartbeat']=now
                         db.execute('INSERT INTO builder_worker_component_health VALUES (?,?,?) ON CONFLICT(worker_id,name) DO UPDATE SET document=excluded.document',(self.owner,type(worker).__name__,json.dumps(document)))
         return allowed

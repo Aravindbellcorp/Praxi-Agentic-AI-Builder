@@ -9,6 +9,9 @@ import subprocess
 import sys
 
 BACKEND_TESTS = [
+    'tests/test_final_phase2.py',
+    'tests/test_action_evidence_references.py',
+    'tests/test_final_phase1.py', 'tests/test_investigation_jobs.py',
     'tests/test_phase4_architecture.py', 'tests/test_phase4_persistence.py',
     'tests/test_unified_execution.py', 'tests/test_foundation_execution.py',
     'tests/test_phase3_reliability.py', 'tests/test_sqlite_writer_contention.py',

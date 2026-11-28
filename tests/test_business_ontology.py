@@ -18,7 +18,7 @@ def foundation(tmp_path):
     manager = DataSources(WorkflowStore(tmp_path/'business.sqlite'), {})
     with manager.store.transaction() as db:
         for cid in ['service','quality','other']:
-            doc = dict(connection_id=cid,name=cid,engine='mongodb',connection_status='connected',metadata_revision=1)
+            doc = dict(connection_id=cid,name=cid,engine='mongodb',connection_status='connected',metadata_revision=1,generation=1)
             db.execute('INSERT INTO data_source_connections VALUES (?,?,?,?,?)',(cid,'one','alice','private-encrypted-value',json.dumps(doc)))
     return BusinessOntology(manager.store), manager
 
@@ -118,7 +118,7 @@ def test_api_session_origin_validation_and_snapshot(tmp_path):
     manager=app.state.data_sources
     with manager.store.transaction() as db:
         for cid in ['a','b']:
-            doc=dict(connection_id=cid,name=cid,engine='mongodb',connection_status='connected',metadata_revision=1)
+            doc=dict(connection_id=cid,name=cid,engine='mongodb',connection_status='connected',metadata_revision=1,generation=1)
             db.execute('INSERT INTO data_source_connections VALUES (?,?,?,?,?)',(cid,'local-workspace','local-builder','private',json.dumps(doc)))
     response=client.post('/business-ontology/v1/initialize',json={'sources':{'service':'a','quality':'b'}})
     assert response.status_code==200

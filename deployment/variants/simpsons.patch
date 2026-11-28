@@ -1,3 +1,4 @@
+diff --git a/ontology/subway/demo-business-definitions-v1.json b/ontology/subway/demo-business-definitions-v1.json
 --- a/ontology/subway/demo-business-definitions-v1.json
 +++ b/ontology/subway/demo-business-definitions-v1.json
 @@ -1,6 +1,6 @@
@@ -17,6 +18,8 @@
        "evidence_required": ["approval record identity", "raw status", "parent record when a parent conclusion is requested"]
      },
      {
+diff --git a/ontology/subway/procurement-knowledge-v1.json b/ontology/subway/procurement-knowledge-v1.json
+deleted file mode 100644
 --- a/ontology/subway/procurement-knowledge-v1.json
 +++ /dev/null
 @@ -1,8972 +0,0 @@
@@ -8992,6 +8995,8 @@
 -  },
 -  "sha256": "a37e230f5f9637d5eaa858d3ef5b7831d41cfc6eb1e9102931b7b2173ae01f00"
 -}
+diff --git a/ontology/subway/procurement-source-observations-v1.json b/ontology/subway/procurement-source-observations-v1.json
+deleted file mode 100644
 --- a/ontology/subway/procurement-source-observations-v1.json
 +++ /dev/null
 @@ -1,198 +0,0 @@
@@ -9192,8 +9197,7 @@
 -    }
 -  },
 -  "pr_approval_records": 0
--}
-\ No newline at end of file
+-}diff --git a/registry/service.py b/registry/service.py
 --- a/registry/service.py
 +++ b/registry/service.py
 @@ -5,7 +5,6 @@
@@ -9287,6 +9291,8 @@
  
      def handle(self, request, auth):
          """Accepted discovery request envelope; auth is a separate trusted input."""
+diff --git a/requirements-data-sources.txt b/requirements-data-sources.txt
+deleted file mode 100644
 --- a/requirements-data-sources.txt
 +++ /dev/null
 @@ -1,5 +0,0 @@
@@ -9295,17 +9301,23 @@
 -dnspython>=2.6,<3
 -psycopg[binary]>=3.2,<4
 -cryptography>=43
+diff --git a/requirements-google-connections.txt b/requirements-google-connections.txt
+deleted file mode 100644
 --- a/requirements-google-connections.txt
 +++ /dev/null
 @@ -1,3 +0,0 @@
 --r requirements.txt
 -cryptography>=43,<47
 -google-auth[requests]>=2.35,<3
+diff --git a/requirements-postgres.txt b/requirements-postgres.txt
+deleted file mode 100644
 --- a/requirements-postgres.txt
 +++ /dev/null
 @@ -1,2 +0,0 @@
 --r requirements.txt
 -psycopg[binary]>=3.2,<4
+diff --git a/requirements.txt b/requirements.txt
+deleted file mode 100644
 --- a/requirements.txt
 +++ /dev/null
 @@ -1,8 +0,0 @@
@@ -9317,9 +9329,10 @@
 -# Deterministic business-ontology compilation and offline SHACL validation.
 -rdflib==7.6.0
 -pyshacl==0.40.2
+diff --git a/runtime/graph.py b/runtime/graph.py
 --- a/runtime/graph.py
 +++ b/runtime/graph.py
-@@ -672,12 +672,6 @@
+@@ -706,12 +706,6 @@
                                  saved.setdefault('search_diagnostics',{})[node['node_id']]=dict(attempts=attempts,
                                      timeout_boundary=diagnostic.get('timeout_boundary'),final_reason=diagnostic.get('final_reason'))
                                  runtime.save(db,saved)
@@ -9332,7 +9345,7 @@
                      if kind=='agent' and getattr(failure,'invalid_model_output',False) and getattr(failure,'validation_field',None)!='query':
                          with runtime.store.transaction() as db:
                              saved=runtime.load(db,run_id,auth,'workflow.execute')
-@@ -742,7 +736,7 @@
+@@ -776,7 +770,7 @@
                              self.finish_node(db, run, workflow, node, outcome=outcome, error_code=code)
                              continue
                      if code:
@@ -9341,75 +9354,7 @@
                          return runtime.public(run)
                      try:
                          workflow, _ = runtime.execution_revision(db, run, auth)
---- a/runtime/model.py
-+++ b/runtime/model.py
-@@ -13,6 +13,7 @@
- os.environ['CREWAI_STORAGE_DIR'] = str(Path(__file__).resolve().parents[1] / '.local/crewai')
- from crewai.llms.base_llm import BaseLLM
- from registry.safety import reject_secrets
-+from registry.contracts import RegistryError
- from jsonschema import Draft202012Validator
- from .service import RuntimeFailure
- 
-@@ -82,11 +83,26 @@
-                     (completion_cap is not None and actual_output > completion_cap) or self.clock() - self.started > self.limits['timeout_seconds']):
-                 raise RuntimeFailure('MODEL_USAGE_EXCEEDED', 'The provider response exceeded the reserved usage or duration.')
-             if self.token_policy=='provider':self.record_usage(actual_input,actual_output)
--            reject_secrets(text)
-+            def guard_output(value):
-+                try:
-+                    reject_secrets(value)
-+                except RegistryError as rejected:
-+                    # This is generated-content rejection, not a provider outage.
-+                    # Never retain rejected text, matched values or exception bodies.
-+                    if self.token_policy=='bounded':self.record_usage(actual_input,actual_output)
-+                    failure=RuntimeFailure('MODEL_OUTPUT_SAFETY_DENIED', 'Generated content failed the mandatory safety check.')
-+                    failure.invalid_model_output=True
-+                    failure.validation_field='output'
-+                    failure.model_diagnostic=dict(exception_type='RegistryError',validation_stage='output_safety',
-+                        registry_code=rejected.code if rejected.code in {'SENSITIVE_DATA_DETECTED','INVALID_REQUEST'} else 'POLICY_REJECTION')
-+                    failure.usage=dict(self.actual_usage)
-+                    raise failure from None
-+            guard_output(text)
-             try:
-                 output = json.loads(text)
-             except (ValueError, TypeError):
-                 raise RuntimeFailure('MODEL_OUTPUT_INVALID_JSON', 'The provider did not return a complete JSON object.') from None
-+            guard_output(output)
-             violations = list(Draft202012Validator(self.output_schema).iter_errors(output))
-             if violations:
-                 failure = RuntimeFailure('MODEL_OUTPUT_SCHEMA_INVALID', 'The provider JSON did not satisfy the required schema.')
-@@ -103,23 +119,14 @@
-                     self.record_usage(observed['input_tokens'],observed['output_tokens'])
-                 exc.usage=dict(self.actual_usage)
-             raise
-+        except RegistryError as rejected:
-+            failure=RuntimeFailure('MODEL_POLICY_DENIED', 'The model request failed a mandatory policy check.')
-+            failure.model_diagnostic=dict(exception_type='RegistryError',
-+                registry_code=rejected.code if rejected.code in {'SENSITIVE_DATA_DETECTED','INVALID_REQUEST'} else 'POLICY_REJECTION')
-+            if self.token_policy=='provider':failure.usage=dict(self.actual_usage)
-+            raise failure from None
-         except Exception as exc:
--            # SDK exception bodies can contain prompts, credentials or responses.
--            # Keep only class and allowlisted status, never str(exc).
--            from openai import APITimeoutError, APIConnectionError, APIStatusError
--            code = 'MODEL_INVOCATION_FAILED'
--            if isinstance(exc, APITimeoutError):code = 'MODEL_PROVIDER_TIMEOUT'
--            elif isinstance(exc, APIConnectionError):code = 'MODEL_PROVIDER_CONNECTION'
--            elif isinstance(exc, APIStatusError):
--                status = exc.status_code
--                code = ('MODEL_PROVIDER_AUTH' if status in (401, 403) else
--                        'MODEL_PROVIDER_RATE_LIMIT' if status == 429 else
--                        'MODEL_PROVIDER_UNAVAILABLE' if status >= 500 else 'MODEL_REQUEST_REJECTED')
--            failure = RuntimeFailure(code, 'The model service could not complete this request.')
--            failure.model_diagnostic = {'exception_type': type(exc).__name__[:80]}
--            if isinstance(exc, APIStatusError):failure.model_diagnostic['http_status'] = exc.status_code
--            if self.token_policy == 'provider':failure.usage = dict(self.actual_usage)
--            raise failure from None
-+            raise RuntimeFailure('MODEL_INVOCATION_FAILED', 'The model failed or exceeded reserved usage.') from None
- 
-     def supports_stop_words(self):
-         return False
+diff --git a/runtime/recovery.py b/runtime/recovery.py
 --- a/runtime/recovery.py
 +++ b/runtime/recovery.py
 @@ -33,6 +33,7 @@
@@ -9438,6 +9383,8 @@
                      and not node_external_write(workflow,node) and run.get('adaptive',{}).get('kind')=='workflow-investigation'):
                  # Same reviewed run and failed read only; do not replay completed
                  # queries or bypass the evaluator/evidence checks after this read.
+diff --git a/runtime/report_evidence.py b/runtime/report_evidence.py
+deleted file mode 100644
 --- a/runtime/report_evidence.py
 +++ /dev/null
 @@ -1,79 +0,0 @@
@@ -9520,6 +9467,8 @@
 -        if path:parent[path[-1]] = rows
 -        else:data = rows
 -    return data
+diff --git a/scripts/build_subway_procurement_knowledge.py b/scripts/build_subway_procurement_knowledge.py
+deleted file mode 100644
 --- a/scripts/build_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,107 +0,0 @@
@@ -9630,6 +9579,8 @@
 -    target=ROOT/'ontology/subway/procurement-knowledge-v1.json'
 -    target.write_text(json.dumps(build(),indent=2,ensure_ascii=False)+'\n')
 -    print(target)
+diff --git a/scripts/diagnose_subway_nps_date.py b/scripts/diagnose_subway_nps_date.py
+deleted file mode 100644
 --- a/scripts/diagnose_subway_nps_date.py
 +++ /dev/null
 @@ -1,88 +0,0 @@
@@ -9721,6 +9672,8 @@
 -
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/reconcile_subway_bson_coverage.py b/scripts/reconcile_subway_bson_coverage.py
+deleted file mode 100644
 --- a/scripts/reconcile_subway_bson_coverage.py
 +++ /dev/null
 @@ -1,196 +0,0 @@
@@ -9920,6 +9873,8 @@
 -    print(json.dumps({'status':result['status'],'accepted_archives':result['accepted_archives'],'accepted_bson_records':result['accepted_bson_records'],'changed_existing_files':changed}))
 -
 -if __name__=='__main__':main()
+diff --git a/scripts/run_subway_worksheet_stage.py b/scripts/run_subway_worksheet_stage.py
+deleted file mode 100644
 --- a/scripts/run_subway_worksheet_stage.py
 +++ /dev/null
 @@ -1,134 +0,0 @@
@@ -10057,6 +10012,8 @@
 -if __name__=='__main__':
 -    if sys.argv[1:] not in ([],['--diagnostic-only'],['--final-two']):raise SystemExit('Only --diagnostic-only or --final-two is supported')
 -    raise SystemExit(main(diagnostic_only=sys.argv[1:]==['--diagnostic-only'],final_two=sys.argv[1:]==['--final-two']))
+diff --git a/scripts/validate_subway_bson_populations.py b/scripts/validate_subway_bson_populations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_bson_populations.py
 +++ /dev/null
 @@ -1,416 +0,0 @@
@@ -10476,6 +10433,8 @@
 -    return 0 if summary['status']=='ALL_THREE_BSON_ARCHIVES_VERIFIED' else 1
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/validate_subway_finance_observations.py b/scripts/validate_subway_finance_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_finance_observations.py
 +++ /dev/null
 @@ -1,206 +0,0 @@
@@ -10685,6 +10644,8 @@
 -        if receipt is not None:report['preflight_receipt_utf8']=receipt;report['preflight_receipt_sha256']=hashlib.sha256(receipt.encode()).hexdigest()
 -        REPORT.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
 -    return report
+diff --git a/scripts/validate_subway_operations_observations.py b/scripts/validate_subway_operations_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_operations_observations.py
 +++ /dev/null
 @@ -1,270 +0,0 @@
@@ -10958,6 +10919,8 @@
 -      'outside_workspace_tool_or_service_logs_checked':False,
 -      'limitation':'Original source store labels were not enumerated; output schema checked for label payloads. Absence in external conversation/provider logs is not established.',
 -      'sensitive_values_printed_or_persisted_by_check':False}
+diff --git a/scripts/validate_subway_procurement_domain.py b/scripts/validate_subway_procurement_domain.py
+deleted file mode 100644
 --- a/scripts/validate_subway_procurement_domain.py
 +++ /dev/null
 @@ -1,741 +0,0 @@
@@ -11702,6 +11665,8 @@
 -COMPLETION_EXPECTED_VERSIONS = {'policy': 'receipt_bound_completion_v1', 'catalog': 'subway.procurement-approval.reference.v3', 'reference': 'subway.procurement-approval.reference.v1', 'snapshot_reference': 'subway.procurement-approval.reference.v2', 'identity': 'typed-parent-v1', 'schema': 'technical-domain-v1', 'transform': 'finance_v2_domain_v1', 'manifest': {'selection_rule_version': 'complete_local_pr_v1', 'extractor_version': 'finance_v2_domain_v1', 'oracle_version': 'independent_domain_v1'}, 'selection': 'complete_remaining_paths_v1', 'mapping_sha256': 'df730690d46a86f63e7a121d42506791d835b710b458bec4956aa5f7ae131a2f', 'architecture_sha256': 'e99551bbf593ab2a75259f6a595ae346a74c8b01e3bd63b21e7d8479bb8ce128'}
 -COMPLETION_SCOPE_SHA256 = '41ed3883cef05f27d53bffdfd339c147d26eaaa08cae0800abd80d431e01f8eb'
 -COMPLETION_FILE_PINS['.local/gap-evidence-20261123/consolidated-business-mapping-v1/consolidated-mapping.json'] = 'df730690d46a86f63e7a121d42506791d835b710b458bec4956aa5f7ae131a2f'
+diff --git a/scripts/validate_subway_reference_snapshot.py b/scripts/validate_subway_reference_snapshot.py
+deleted file mode 100644
 --- a/scripts/validate_subway_reference_snapshot.py
 +++ /dev/null
 @@ -1,502 +0,0 @@
@@ -12207,6 +12172,8 @@
 -
 -
 -if __name__=='__main__':raise SystemExit(main())
+diff --git a/scripts/validate_subway_sales_observations.py b/scripts/validate_subway_sales_observations.py
+deleted file mode 100644
 --- a/scripts/validate_subway_sales_observations.py
 +++ /dev/null
 @@ -1,1195 +0,0 @@
@@ -13405,6 +13372,7 @@
 -        report['diagnostic_only']=diagnostic_only
 -        report['elapsed_seconds']=round(time.monotonic()-began,6);report['cpu_seconds']=round(time.process_time()-cpu,6)
 -    return report
+diff --git a/shared/llm_feedback.py b/shared/llm_feedback.py
 --- a/shared/llm_feedback.py
 +++ b/shared/llm_feedback.py
 @@ -1,8 +1,9 @@
@@ -13418,6 +13386,8 @@
      'INVESTIGATION_AGENT_REFERENCE': 'Every observation, agreement or discrepancy requires a supplied record_id/mapping_id pair. Use limitation or unverified findings for retrieval coverage and missing evidence. Never invent references.',
      'INVESTIGATION_AGENT_OUTPUT': 'Return summary, findings and missing_information matching the supplied evidence-bound schema.',
      'MODEL_OUTPUT_TRUNCATED': 'Return one concise, complete schema-valid JSON object. Summarize findings, cite representative evidence and retain coverage and limitations; do not duplicate full record tables.',
+diff --git a/tests/fixtures/ontology-package-cross-domain-v1.json b/tests/fixtures/ontology-package-cross-domain-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/ontology-package-cross-domain-v1.json
 +++ /dev/null
 @@ -1,1440 +0,0 @@
@@ -14861,6 +14831,8 @@
 -    "version": "ontology-package-cross-domain.test.v1"
 -  }
 -}
+diff --git a/tests/fixtures/ontology-package-integration-v1.json b/tests/fixtures/ontology-package-integration-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/ontology-package-integration-v1.json
 +++ /dev/null
 @@ -1,347 +0,0 @@
@@ -15211,6 +15183,8 @@
 -  "scenario": "SALES_ACTUAL",
 -  "version": "ontology-package-store-days.test.v1"
 -}
+diff --git a/tests/fixtures/procurement-reference-preview-v1.json b/tests/fixtures/procurement-reference-preview-v1.json
+deleted file mode 100644
 --- a/tests/fixtures/procurement-reference-preview-v1.json
 +++ /dev/null
 @@ -1,679 +0,0 @@
@@ -15893,6 +15867,8 @@
 -  ],
 -  "integrity_sha256": "2506fe15f18e428dd163099dbdeb1e2f43e745c6271b01e02d9ed2cc25bd68c7"
 -}
+diff --git a/tests/fixtures/subway_procurement_scenarios.py b/tests/fixtures/subway_procurement_scenarios.py
+deleted file mode 100644
 --- a/tests/fixtures/subway_procurement_scenarios.py
 +++ /dev/null
 @@ -1,50 +0,0 @@
@@ -15946,6 +15922,8 @@
 -    return dict(scenario_version='subway-procurement-scenarios-v1',name=name,origin='modeled_test_fixture',authoritative=False,evidence=e)
 -
 -SCENARIOS=['standard','partial','over_received','duplicate_invoice','budget_overrun','missing_evidence','in_progress','rejected','reconsider','cancelled','inconsistent_history','missing_relationship','duplicate_line','currency_mismatch','invalid_amount','modeled_cross_source_mapping']
+diff --git a/tests/test_bson_coverage_reconciliation.py b/tests/test_bson_coverage_reconciliation.py
+deleted file mode 100644
 --- a/tests/test_bson_coverage_reconciliation.py
 +++ /dev/null
 @@ -1,43 +0,0 @@
@@ -15992,6 +15970,8 @@
 -    result=r.retained_metadata_audit(tmp_path,report)
 -    assert not result['all_within_limit']
 -    assert result['jobs'][0]['conservative_accounted_upper_bound_bytes']>64_000_000
+diff --git a/tests/test_finance_observation_projection.py b/tests/test_finance_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_finance_observation_projection.py
 +++ /dev/null
 @@ -1,424 +0,0 @@
@@ -16419,6 +16399,8 @@
 -            elif name=='_negative_metrics':values[name]=set(ast.literal_eval(node.value.args[0]))
 -    need(all(f in values['base_metrics'] for f in ('Revenue','Traffic','Store Days','COGS')))
 -    need('COGS' in values['_negative_metrics'] and all(f not in values['_negative_metrics'] for f in ('Revenue','Traffic','Store Days','ADS','ADT','APC')))
+diff --git a/tests/test_generated_action_budgets.py b/tests/test_generated_action_budgets.py
+deleted file mode 100644
 --- a/tests/test_generated_action_budgets.py
 +++ /dev/null
 @@ -1,99 +0,0 @@
@@ -16521,6 +16503,8 @@
 -  a=original(*args,**kw);a['budget'].update(max_llm_calls=0,max_tool_calls=1 if a['capability_id']=='content.prepare' else 0);return a
 - monkeypatch.setattr(journey,'action',malformed)
 - journey.test_persistent_demo_overview_assessment_report_and_reviewed_occurrence(subway,monkeypatch,True,True)
+diff --git a/tests/test_generation_readiness.py b/tests/test_generation_readiness.py
+new file mode 100644
 --- /dev/null
 +++ b/tests/test_generation_readiness.py
 @@ -0,0 +1,73 @@
@@ -16597,6 +16581,8 @@
 +    forged=deepcopy(doc);forged['scope']['workspace']='foreign-workspace'
 +    with f.general.store.transaction(write=False) as db:
 +        with pytest.raises(Exception):verify_composition(db,f.x.a,compile_workflow(doc),candidate_document=forged)
+diff --git a/tests/test_model_output_guard.py b/tests/test_model_output_guard.py
+new file mode 100644
 --- /dev/null
 +++ b/tests/test_model_output_guard.py
 @@ -0,0 +1,95 @@
@@ -16695,6 +16681,7 @@
 +    assert len(seen)==(1 if allowance==1 else 2)
 +    assert sum(t=='agent.correction' for t,_ in events)==(0 if allowance==1 else 1)
 +    assert FIXTURE not in json.dumps(events)
+diff --git a/tests/test_native_query_jobs.py b/tests/test_native_query_jobs.py
 --- a/tests/test_native_query_jobs.py
 +++ b/tests/test_native_query_jobs.py
 @@ -84,39 +84,3 @@
@@ -16737,6 +16724,8 @@
 -    started={e['details'].get('node_id'):i for i,e in enumerate(events) if e['event_type']=='node.started'}
 -    assert all(done['read_'+str(i)]<started['report'] for i in range(4))
 -    assert run['usage']['workflow']['tool_calls']==4
+diff --git a/tests/test_ontology_package_integration.py b/tests/test_ontology_package_integration.py
+deleted file mode 100644
 --- a/tests/test_ontology_package_integration.py
 +++ /dev/null
 @@ -1,552 +0,0 @@
@@ -17292,6 +17281,8 @@
 -    h=make_harness(tmp_path,data);execute(h);evidence=execution_evidence(h)
 -    need(evidence['coverage']['state']=='needs_input')
 -    need(all(x['value'] is None for x in domain_payload(h,evidence)['projection']['observations'] if x['field']=='Type'))
+diff --git a/tests/test_operations_observation_projection.py b/tests/test_operations_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_operations_observation_projection.py
 +++ /dev/null
 @@ -1,440 +0,0 @@
@@ -17735,6 +17726,8 @@
 -    result=d.privacy_check();need(result['status']=='no_persistent_exposure_found_in_checked_artifacts')
 -    need(result['known_profile_amount_tokens_checked']>0 and result['sensitive_values_printed_or_persisted_by_check'] is False)
 -    need('source_store_key' not in json.dumps(result) and 'numeric_sum' not in json.dumps(result))
+diff --git a/tests/test_procurement_domain_projection.py b/tests/test_procurement_domain_projection.py
+deleted file mode 100644
 --- a/tests/test_procurement_domain_projection.py
 +++ /dev/null
 @@ -1,1416 +0,0 @@
@@ -19154,6 +19147,8 @@
 -def test_completion_synthetic_history_remains_reproducible():
 -    text=historical_population_receipt()
 -    need(hashlib.sha256(text.encode()).hexdigest()==d.POPULATION_RECEIPT_SHA256,'HISTORICAL_POPULATION_RECEIPT_LOST')
+diff --git a/tests/test_procurement_reference_preview.py b/tests/test_procurement_reference_preview.py
+deleted file mode 100644
 --- a/tests/test_procurement_reference_preview.py
 +++ /dev/null
 @@ -1,346 +0,0 @@
@@ -19503,6 +19498,8 @@
 -    assert proc.stdout.strip()=='COLD_IMPORT_NO_IO'
 -    for path in ['workflow_api/main.py','workflow_api/live_providers.py','workflow_api/worker_control.py']:
 -        assert 'procurement_reference_preview' not in (ROOT/path).read_text()
+diff --git a/tests/test_procurement_reference_snapshot.py b/tests/test_procurement_reference_snapshot.py
+deleted file mode 100644
 --- a/tests/test_procurement_reference_snapshot.py
 +++ /dev/null
 @@ -1,881 +0,0 @@
@@ -20387,6 +20384,7 @@
 -
 -def test_oracle_correction_03_accounting_and_driver_byte_identical():
 -    need(hashlib.sha256((d.ROOT/'scripts/validate_subway_reference_snapshot.py').read_bytes()).hexdigest()=='d873e5b56fee87ac054546a81ec15881187694ced0be0806d5a44785e3c9071b','PRODUCTION_OR_ACCOUNTING_CHANGED')
+diff --git a/tests/test_public_adaptive_evidence.py b/tests/test_public_adaptive_evidence.py
 --- a/tests/test_public_adaptive_evidence.py
 +++ b/tests/test_public_adaptive_evidence.py
 @@ -18,7 +18,7 @@
@@ -20398,6 +20396,8 @@
      run=dict(run_id='test',workspace_id='client-'+tenant,subject_id=tenant+'-client',adaptive=dict(revision=1),action_instances=dict(search=item))
      ev,limits=evidence(runtime,None,run,workflow,{})
      assert len(ev)==1 and next(iter(ev.values()))['valid']
+diff --git a/tests/test_report_model_reliability.py b/tests/test_report_model_reliability.py
+deleted file mode 100644
 --- a/tests/test_report_model_reliability.py
 +++ /dev/null
 @@ -1,51 +0,0 @@
@@ -20452,6 +20452,8 @@
 -    assert classified['category']=='model_service_failure' and not classified['retry_eligible']
 -    view=CompositionPresentation.recovery_view(dict(status='blocked',error_code=code,node_states={}),dict(nodes=[]),0)
 -    assert 'model service' in view['reason'] and 'authorization issue' not in view['reason'] and not view['eligible']
+diff --git a/tests/test_sales_observation_projection.py b/tests/test_sales_observation_projection.py
+deleted file mode 100644
 --- a/tests/test_sales_observation_projection.py
 +++ /dev/null
 @@ -1,1616 +0,0 @@
@@ -22071,6 +22073,8 @@
 -        assert summary['rows_with_validated_calendar_component']==35
 -        assert len(summary['period_distribution_sha256'])==64
 -    assert 'PRIVATE_PERSON_CANARY' not in json.dumps(report)
+diff --git a/tests/test_source_free_research.py b/tests/test_source_free_research.py
+new file mode 100644
 --- /dev/null
 +++ b/tests/test_source_free_research.py
 @@ -0,0 +1,64 @@
@@ -22138,6 +22142,8 @@
 +        report=next(a for a in doc['action_plan']['actions'] if a['action_id']=='content')
 +        assert 'search' in report['depends_on']
 +    assert not f.http.events and not f.http.sent
+diff --git a/tests/test_static_bson_populations.py b/tests/test_static_bson_populations.py
+deleted file mode 100644
 --- a/tests/test_static_bson_populations.py
 +++ /dev/null
 @@ -1,364 +0,0 @@
@@ -22505,6 +22511,8 @@
 -    b=d.scan(p,lambda:None,idx,document,None,framing_factory=FramingStream,controller_bytes=5_000_000)
 -    assert a['partitions']==b['partitions'] and sum(x['records'] for x in b['partitions'])==1025
 -    assert all(j['whole_run_accounted_peak_bytes']>=5_000_000 for j in a['jobs']+b['jobs'])
+diff --git a/tests/test_subway_assessment_query_contract.py b/tests/test_subway_assessment_query_contract.py
+deleted file mode 100644
 --- a/tests/test_subway_assessment_query_contract.py
 +++ /dev/null
 @@ -1,74 +0,0 @@
@@ -22582,6 +22590,8 @@
 -    assert classify('SUBWAY_KNOWLEDGE_STALE')['category']=='stale_metadata'
 -    assert classify('SUBWAY_QUERY_TIMEOUT',external_write=True)['category']=='uncertain_external_write'
 -    assert classify('INVOCATION_FAILED')['category']=='internal_execution_failure'
+diff --git a/tests/test_subway_dataset_lifecycle.py b/tests/test_subway_dataset_lifecycle.py
+deleted file mode 100644
 --- a/tests/test_subway_dataset_lifecycle.py
 +++ /dev/null
 @@ -1,156 +0,0 @@
@@ -22741,6 +22751,8 @@
 -def test_deep_schema_and_redundant_invoice_evidence_must_be_consistent(configured,change):
 -    real,manager=configured;doc=newer(real);change(doc);doc['sha256']=digest({k:v for k,v in doc.items() if k!='sha256'})
 -    with pytest.raises(ApiFailure):manager.register(ADMIN,doc)
+diff --git a/tests/test_subway_dataset_runtime.py b/tests/test_subway_dataset_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_dataset_runtime.py
 +++ /dev/null
 @@ -1,88 +0,0 @@
@@ -22832,6 +22844,8 @@
 -        scheduled=load(f,occurrences[0]['run_id'])
 -        assert scheduled['action_instances']['assess']['output']['report']['demo_context']['revision']==1
 -        assert f.q.real.for_objective(f.auth,'Investigate orders.').demo_context['revision']==2
+diff --git a/tests/test_subway_evaluator_format_recovery.py b/tests/test_subway_evaluator_format_recovery.py
+deleted file mode 100644
 --- a/tests/test_subway_evaluator_format_recovery.py
 +++ /dev/null
 @@ -1,48 +0,0 @@
@@ -22883,6 +22897,8 @@
 - workflow={'metadata':{'connected_action_plan':{'scope':scope}}}
 - run={'workspace_id':'client-subway','adaptive':{'revision':1}}
 - assert format_correction_checkpoint(exc,workflow,run) is None
+diff --git a/tests/test_subway_persistent_demo.py b/tests/test_subway_persistent_demo.py
+deleted file mode 100644
 --- a/tests/test_subway_persistent_demo.py
 +++ /dev/null
 @@ -1,81 +0,0 @@
@@ -22967,6 +22983,8 @@
 -    with pytest.raises(ApiFailure):check_assessment(schema,inputs,workflow,{},q.real,AUTH)
 -    tampered=deepcopy(schema);tampered['properties']['as_of']={'type':'string'}
 -    with pytest.raises(ApiFailure):validate_assessment_consent(tampered,'Asia/Kolkata')
+diff --git a/tests/test_subway_persistent_demo_runtime.py b/tests/test_subway_persistent_demo_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_persistent_demo_runtime.py
 +++ /dev/null
 @@ -1,57 +0,0 @@
@@ -23027,6 +23045,8 @@
 -            occurrences=auto.listing(f.auth,'occurrence')['items']
 -            if occurrences and occurrences[0]['state'] in ('completed','failed','dead_letter'):break
 -        assert len(occurrences)==1 and occurrences[0]['state']=='completed',occurrences
+diff --git a/tests/test_subway_presentation.py b/tests/test_subway_presentation.py
+deleted file mode 100644
 --- a/tests/test_subway_presentation.py
 +++ /dev/null
 @@ -1,92 +0,0 @@
@@ -23122,6 +23142,8 @@
 -        assert post['body']['properties']['title']=='PO report'
 -        rows=post['body']['sheets'][0]['data'][0]['rowData'];assert rows[1]['values'][2]['userEnteredValue']=={'numberValue':5900}
 -        assert rows[2]['values'][1]['userEnteredValue']=={'numberValue':2}
+diff --git a/tests/test_subway_procurement_knowledge.py b/tests/test_subway_procurement_knowledge.py
+deleted file mode 100644
 --- a/tests/test_subway_procurement_knowledge.py
 +++ /dev/null
 @@ -1,241 +0,0 @@
@@ -23366,6 +23388,8 @@
 -    assert vendor['source_id']==e['central_vendors'][0]['_id'] and vendor['target_id']==e['purchaseorders'][0]['vendorCode']
 -    assert all(m['authoritative'] is False for m in e['scenario_correspondences'])
 -    assert 'central store to finance location mapping not verified' in B['unresolved']
+diff --git a/tests/test_subway_procurement_runtime.py b/tests/test_subway_procurement_runtime.py
+deleted file mode 100644
 --- a/tests/test_subway_procurement_runtime.py
 +++ /dev/null
 @@ -1,60 +0,0 @@
@@ -23429,6 +23453,7 @@
 -    assert result['records']
 -    assert any(r['source_id'].startswith('subway_procurement_') for r in result['records'])
 -    assert all(r['scope']==dict(workspace_id='client-subway',owner_id='subway-client') for r in result['records'])
+diff --git a/tests/test_supplier_discovery.py b/tests/test_supplier_discovery.py
 --- a/tests/test_supplier_discovery.py
 +++ b/tests/test_supplier_discovery.py
 @@ -190,7 +190,7 @@
@@ -23440,6 +23465,7 @@
      def test_private_and_mixed_dns_are_rejected(self):
          for addresses in [['127.0.0.1'],['8.8.8.8','10.0.0.1']]:
              with patch('socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,443)) for ip in addresses]):
+diff --git a/workflow_api/action_bindings.py b/workflow_api/action_bindings.py
 --- a/workflow_api/action_bindings.py
 +++ b/workflow_api/action_bindings.py
 @@ -207,8 +207,7 @@
@@ -23452,6 +23478,8 @@
          if action['budget']['max_retries']>plan['constraints'].get('max_retries',0) or write and (action['budget']['max_retries'] or action['budget']['max_tool_calls']!=1):deny('Retry allowance exceeds the reviewed plan or write boundary.')
          targets=[]
          bindings=action['bindings']+([action['when']['binding']] if action['when'] else [])
+diff --git a/workflow_api/action_budgets.py b/workflow_api/action_budgets.py
+deleted file mode 100644
 --- a/workflow_api/action_budgets.py
 +++ /dev/null
 @@ -1,38 +0,0 @@
@@ -23493,6 +23521,7 @@
 -        observed={key: budget[key] for key in ('max_llm_calls', 'max_tool_calls')},
 -        correction='Use the registered capability kind to allocate call allowances. Preserve requested actions, retry restrictions and plan/agent limits; never increase aggregate limits to evade validation.')
 -    raise error
+diff --git a/workflow_api/action_plans.py b/workflow_api/action_plans.py
 --- a/workflow_api/action_plans.py
 +++ b/workflow_api/action_plans.py
 @@ -55,7 +55,7 @@
@@ -23731,6 +23760,7 @@
 +        from .generation_readiness import attach_report
 +        attach_report(result,doc['generation_validation'])
      return result
+diff --git a/workflow_api/agent_models.py b/workflow_api/agent_models.py
 --- a/workflow_api/agent_models.py
 +++ b/workflow_api/agent_models.py
 @@ -189,25 +189,9 @@
@@ -23761,6 +23791,7 @@
                      expected_output='A JSON object satisfying: ' + json.dumps(definition['output_schema']),
                      agent=agent, tools=[], guardrail_max_retries=0)
          crew = Crew(agents=[agent], tasks=[task], process=Process.sequential, memory=False,
+diff --git a/workflow_api/automation.py b/workflow_api/automation.py
 --- a/workflow_api/automation.py
 +++ b/workflow_api/automation.py
 @@ -178,7 +178,7 @@
@@ -23798,6 +23829,7 @@
          if node['tool_id']=='subway_query':
              from .subway_automation import check_query
              check_query(schema,inputs,workflow,run,self.service.subway_queries,auth)
+diff --git a/workflow_api/business_composition.py b/workflow_api/business_composition.py
 --- a/workflow_api/business_composition.py
 +++ b/workflow_api/business_composition.py
 @@ -382,7 +382,7 @@
@@ -23829,6 +23861,7 @@
          fail('Blocked workflow requirements changed.','CAPABILITY_CHANGED',409)
      for key in ('nodes','edges','conditions','tools','approval_gates','execution_policy'):
          if workflow[key]!=expected[key]:fail('Regenerate a composition to change its execution contract.','CAPABILITY_CHANGED',409)
+diff --git a/workflow_api/business_planning.py b/workflow_api/business_planning.py
 --- a/workflow_api/business_planning.py
 +++ b/workflow_api/business_planning.py
 @@ -119,12 +119,6 @@
@@ -23857,6 +23890,7 @@
          return annotate(value, resolutions)
      candidates = []
      selected = sorted([c for c in snapshot['concepts'] if c['module_id'] in matched and (concept_ids is None or c['id'] in concept_ids)], key=lambda c: (-score(c), c['id']))[:18]
+diff --git a/workflow_api/composition_presentation.py b/workflow_api/composition_presentation.py
 --- a/workflow_api/composition_presentation.py
 +++ b/workflow_api/composition_presentation.py
 @@ -227,8 +227,6 @@
@@ -23868,6 +23902,7 @@
          if not failure['retry_eligible']:return dict(eligible=False,reason='The service could not identify a recoverable failure. Inspect its diagnostic reference before retrying.' if failure['category']=='internal_execution_failure' else 'Resolve the evidence, knowledge or authorization issue and prepare a new workflow.',failure=failure)
          if run.get('lease_until',0)>clock:return dict(eligible=False,reason='Waiting for the previous worker lease to expire.',failure=failure)
          if clock-run['created_at']>=workflow['execution_policy']['limits']['timeout_seconds']:return dict(eligible=False,reason='The original execution deadline has expired. Start a new run.',failure=failure)
+diff --git a/workflow_api/execution_actions.py b/workflow_api/execution_actions.py
 --- a/workflow_api/execution_actions.py
 +++ b/workflow_api/execution_actions.py
 @@ -124,9 +124,6 @@
@@ -23922,6 +23957,8 @@
          if output.get('status') in ('failed','error','rejected'):deny('Connector did not confirm the operation.','ACTION_RECEIPT_INVALID')
          if 'spreadsheet_id' in output and 'spreadsheet_url' in output:
              from urllib.parse import urlsplit
+diff --git a/workflow_api/finance_observation_projection.py b/workflow_api/finance_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/finance_observation_projection.py
 +++ /dev/null
 @@ -1,126 +0,0 @@
@@ -24051,6 +24088,8 @@
 -      'finance_generation_join':False,'sales_traffic_equivalence':False}}
 -    if sales.authority._json_size(out)>256*1024:fail('DATA_QUERY_LIMIT')
 -    return out
+diff --git a/workflow_api/generation_readiness.py b/workflow_api/generation_readiness.py
+new file mode 100644
 --- /dev/null
 +++ b/workflow_api/generation_readiness.py
 @@ -0,0 +1,50 @@
@@ -24104,6 +24143,7 @@
 +    from .readiness import fingerprint
 +    workflow['metadata']['validation_report'] = deepcopy(report)
 +    workflow['metadata']['validation_report']['workflow_fingerprint'] = fingerprint(workflow)
+diff --git a/workflow_api/live_providers.py b/workflow_api/live_providers.py
 --- a/workflow_api/live_providers.py
 +++ b/workflow_api/live_providers.py
 @@ -61,9 +61,6 @@
@@ -24149,6 +24189,19 @@
      if procurement_settings:
          from .procurement import install
          procurement_worker = install(app, procurement_settings, env, client, model, auth)
+diff --git a/workflow_api/main.py b/workflow_api/main.py
+--- a/workflow_api/main.py
++++ b/workflow_api/main.py
+@@ -129,6 +129,7 @@
+             from runtime.observability import shutdown_observer
+             shutdown_observer(workflow_service.runtime_runner.runtime.observer)
+ 
++
+     def error(code, message, status):
+         result = workflow_service.failure(request_reference.get() or f'req_{uuid4().hex}', ApiFailure(code, message, status))
+         return JSONResponse(result, status_code=status, headers={'Cache-Control': 'no-store'})
+diff --git a/workflow_api/ontology_package_adapter.py b/workflow_api/ontology_package_adapter.py
+deleted file mode 100644
 --- a/workflow_api/ontology_package_adapter.py
 +++ /dev/null
 @@ -1,300 +0,0 @@
@@ -24452,6 +24505,8 @@
 -        item={'id':sha([CROSS_VERSION,pinned['fixture_sha256'],self.page]),'evidence':payload,'answer':answer}
 -        if len(canonical(item).encode())>80000:fail('ONTOLOGY_EVIDENCE_LIMIT')
 -        return [item]
+diff --git a/workflow_api/operations_observation_projection.py b/workflow_api/operations_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/operations_observation_projection.py
 +++ /dev/null
 @@ -1,153 +0,0 @@
@@ -24608,6 +24663,7 @@
 -        'uem_included':False,'business_decisions_closed':0,'remaining_business_decisions':22}}
 -    if shared.authority._json_size(out)>256*1024:fail('DATA_QUERY_LIMIT')
 -    return out
+diff --git a/workflow_api/overview_automation.py b/workflow_api/overview_automation.py
 --- a/workflow_api/overview_automation.py
 +++ b/workflow_api/overview_automation.py
 @@ -172,7 +172,7 @@
@@ -24619,6 +24675,8 @@
                          'Analysis plus any external action (email, Sheets or Calendar) is composed work: use one_time '
                          'without repetition, recurring with repetition, never population or investigation with side_effects. '
                          'entity_scope is identified_case only when a supplied identity selects a specific business case; otherwise population for record analysis, none for other work. '
+diff --git a/workflow_api/procurement_domain_projection.py b/workflow_api/procurement_domain_projection.py
+deleted file mode 100644
 --- a/workflow_api/procurement_domain_projection.py
 +++ /dev/null
 @@ -1,160 +0,0 @@
@@ -24782,6 +24840,8 @@
 -    else:ref('REL0070' if member=='budgetreservations' else 'REL0078',top,value(doc,'prId',int,True))
 -    return nodes,observations
 -
+diff --git a/workflow_api/procurement_reference_preview.py b/workflow_api/procurement_reference_preview.py
+deleted file mode 100644
 --- a/workflow_api/procurement_reference_preview.py
 +++ /dev/null
 @@ -1,456 +0,0 @@
@@ -25241,6 +25301,7 @@
 -    if fingerprint(sidecar) != initial_hash:
 -        _fail('SOURCE_VERSION_STALE', 409)
 -    return result
+diff --git a/workflow_api/readiness.py b/workflow_api/readiness.py
 --- a/workflow_api/readiness.py
 +++ b/workflow_api/readiness.py
 @@ -83,7 +83,7 @@
@@ -25288,6 +25349,8 @@
  
  
  def review_boundary(workflow):
+diff --git a/workflow_api/sales_observation_projection.py b/workflow_api/sales_observation_projection.py
+deleted file mode 100644
 --- a/workflow_api/sales_observation_projection.py
 +++ /dev/null
 @@ -1,215 +0,0 @@
@@ -25506,6 +25569,7 @@
 -    for record in records:validate_record(record)
 -    return {'version':profile['version'],'revision':fingerprint(records),'records':records,'mapping_sha256':MAPPING_SHA,
 -            'policy':'observed source attributes only; no canonical KPI, crosswalk, join or runtime grant'}
+diff --git a/workflow_api/source_freshness.py b/workflow_api/source_freshness.py
 --- a/workflow_api/source_freshness.py
 +++ b/workflow_api/source_freshness.py
 @@ -14,7 +14,7 @@
@@ -25517,6 +25581,8 @@
      value['refresh_available']=value['refresh_available'] is True
      return value
  
+diff --git a/workflow_api/subway_assessments.py b/workflow_api/subway_assessments.py
+deleted file mode 100644
 --- a/workflow_api/subway_assessments.py
 +++ /dev/null
 @@ -1,223 +0,0 @@
@@ -25743,6 +25809,7 @@
 - 'budgets':['_id','site','financialYear','utilizedAmount','availableBudgetCost','reservedAmount','status'],
 - 'locations':['_id','code','name'],
 - 'purchaserequests':['_id','prNumber','prDate','site','createdBy','items','status','approvalId','isParentPR','legacyAllocationUnresolved']}
+diff --git a/workflow_api/subway_automation.py b/workflow_api/subway_automation.py
 --- a/workflow_api/subway_automation.py
 +++ b/workflow_api/subway_automation.py
 @@ -30,7 +30,6 @@
@@ -25820,6 +25887,8 @@
 -    from .subway_queries import INPUT
 -    query=deepcopy(INPUT);query[ANNOTATION]=pin.get('query_scope',{})
 -    check_query(query,{'query':inputs['query']},workflow,run,queries,auth)
+diff --git a/workflow_api/subway_dataset_lifecycle.py b/workflow_api/subway_dataset_lifecycle.py
+deleted file mode 100644
 --- a/workflow_api/subway_dataset_lifecycle.py
 +++ /dev/null
 @@ -1,356 +0,0 @@
@@ -26179,6 +26248,8 @@
 -    async def cleanup(dataset_id:str,request:Request):return await call(request,'cleanup',dataset_id)
 -    @app.post('/business-ontology/v1/subway/datasets/{dataset_id}/restore')
 -    async def restore(dataset_id:str,request:Request):return await call(request,'restore',dataset_id)
+diff --git a/workflow_api/subway_demo_assessment.py b/workflow_api/subway_demo_assessment.py
+deleted file mode 100644
 --- a/workflow_api/subway_demo_assessment.py
 +++ /dev/null
 @@ -1,93 +0,0 @@
@@ -26275,6 +26346,8 @@
 -    report['modeled_rule_summary']={s:sum(r['outcome']==s for r in report['results']) for s in ('PASS','FAIL','INSUFFICIENT_EVIDENCE','NOT_APPLICABLE')}
 -    report['modeled_policy_results']=[dict(rule_id=r['id'],outcomes={s:sum(v['rule_id']==r['id'] and v['outcome']==s for v in report['results']) for s in ('PASS','FAIL','INSUFFICIENT_EVIDENCE','NOT_APPLICABLE')}) for r in rules()]
 -    return report
+diff --git a/workflow_api/subway_demo_data.py b/workflow_api/subway_demo_data.py
+deleted file mode 100644
 --- a/workflow_api/subway_demo_data.py
 +++ /dev/null
 @@ -1,57 +0,0 @@
@@ -26335,6 +26408,8 @@
 -    document=dict(dataset_id=DATASET,revision=1,scope=dict(workspace_id=SCOPE[0],owner_id=SCOPE[1]),label=LABEL,mode='modeled_demonstration',as_of=POLICY['as_of'],policy=POLICY,records=records)
 -    document['sha256']=digest(document)
 -    return document
+diff --git a/workflow_api/subway_demonstration.py b/workflow_api/subway_demonstration.py
+deleted file mode 100644
 --- a/workflow_api/subway_demonstration.py
 +++ /dev/null
 @@ -1,213 +0,0 @@
@@ -26551,6 +26626,7 @@
 -    q=DemoQueries(real,auth,pin['dataset_id'])
 -    if pin!=q.demo_context:raise ApiFailure('SUBWAY_DEMO_STALE','The reviewed demo dataset pin changed.',409)
 -    return q
+diff --git a/workflow_api/subway_documents.py b/workflow_api/subway_documents.py
 --- a/workflow_api/subway_documents.py
 +++ b/workflow_api/subway_documents.py
 @@ -36,7 +36,7 @@
@@ -26572,6 +26648,8 @@
          resolved = load(scope, snapshot)
          if resolved:
              sources.update(resolved['sources'])
+diff --git a/workflow_api/subway_presentation.py b/workflow_api/subway_presentation.py
+deleted file mode 100644
 --- a/workflow_api/subway_presentation.py
 +++ /dev/null
 @@ -1,78 +0,0 @@
@@ -26653,6 +26731,8 @@
 -            if field in result['event']:
 -                result['event'][field] = compact(result['event'][field])
 -    return result
+diff --git a/workflow_api/subway_procurement.py b/workflow_api/subway_procurement.py
+deleted file mode 100644
 --- a/workflow_api/subway_procurement.py
 +++ /dev/null
 @@ -1,320 +0,0 @@
@@ -26976,6 +27056,7 @@
 -        readiness=dict(optional_missing_rules=[rid for rid in definition['optional_rules'] if rid not in evaluated or 'INSUFFICIENT_EVIDENCE' in evaluated[rid]],outcome='INSUFFICIENT_EVIDENCE' if missing else 'FAIL' if failed else 'PASS',missing_rules=missing,failed_rules=failed,required_rules=definition['required_rules'],optional_rules=definition['optional_rules']),
 -        provenance=dict(mode='modeled_scenario' if scenario else 'source_records',official_policy_result=False,operational_effects=False),
 -        limitations=deepcopy(bundle['unresolved']),evidence_hashes={col:[dict(id=r.get('_id'),sha256=record_digest(r)) for r in rows] for col,rows in evidence.items()})
+diff --git a/workflow_api/subway_queries.py b/workflow_api/subway_queries.py
 --- a/workflow_api/subway_queries.py
 +++ b/workflow_api/subway_queries.py
 @@ -188,26 +188,6 @@
@@ -27091,6 +27172,7 @@
   service.runtime_runner.connectors['subway_documents']=SubwayDocuments(queries)
 - from .subway_assessments import SubwayAssessments
 - service.runtime_runner.connectors['subway_assess']=SubwayAssessments(queries)
+diff --git a/workflow_api/workflow_adaptive.py b/workflow_api/workflow_adaptive.py
 --- a/workflow_api/workflow_adaptive.py
 +++ b/workflow_api/workflow_adaptive.py
 @@ -125,9 +125,7 @@
@@ -27220,6 +27302,7 @@
                      if getattr(exc,'status_code',None) in (429,503):
                          failures=current['adaptive'].get('provider_failures',0)+1
                          current['adaptive']['provider_failures']=failures
+diff --git a/workflow_api/workflow_knowledge.py b/workflow_api/workflow_knowledge.py
 --- a/workflow_api/workflow_knowledge.py
 +++ b/workflow_api/workflow_knowledge.py
 @@ -41,7 +41,6 @@

@@ -1,7 +1,7 @@
 """Composition guards for the existing DelegationSession; no scheduler or model loop."""
 from copy import deepcopy
 from jsonschema import Draft202012Validator
-from runtime.service import RuntimeFailure
+from runtime.service import RuntimeFailure, digest
 
 
 def fail(code,message):raise RuntimeFailure(code,message,422)
@@ -65,6 +65,22 @@ class CompositionGuard:
         if not isinstance(proposed,dict) or proposed.get('task_id')!=task['task_id'] or set(proposed)-{'task_id'}:fail('CAPABILITY_TASK_INPUT','Delegate only the assigned task_id; task context is application-owned.')
         completed=self.completed(results)
         if not set(task['depends_on'])<=set(completed):fail('CAPABILITY_DEPENDENCY','Required task dependencies have not completed.')
+        with self.session.runtime.store.transaction(write=False) as db:
+            memory_run=self.session.current(db)
+        for dep in task['depends_on']:
+            checkpoint=memory_run.get('task_checkpoints', {}).get(dep)
+            if checkpoint is None:
+                if memory_run.get('result_reference_version'):fail('RESULT_REFERENCE_INVALID','A persisted task result is required.')
+                continue
+            ref=checkpoint.get('result_ref')
+            if ref is None:
+                if memory_run.get('result_reference_version'):fail('RESULT_REFERENCE_INVALID','The task result reference is missing.')
+                continue
+            if (ref.get('workspace_id')!=memory_run['workspace_id'] or ref.get('run_id')!=memory_run['run_id']
+                    or ref.get('step_id')!=checkpoint['node_id'] or ref.get('output_digest')!=digest(checkpoint['result'])
+                    or digest(completed[dep])!=ref.get('output_digest') or checkpoint['result'].get('state')!='completed'):
+                fail('RESULT_REFERENCE_INVALID','Task result scope, state or digest validation failed.')
+            completed[dep]=deepcopy(checkpoint['result'])
         evidence=[];analyses=[]
         for dep in task['depends_on']:
             output=completed[dep];evidence.extend(output.get('source_evidence',[]))
@@ -79,8 +95,6 @@ class CompositionGuard:
             context['ontology_context']={name:{key:deepcopy(doc['tasks'][name][key]) for key in ('concepts','relationships','mappings','rules','dependency_resolution')} for name in names if name in doc['tasks']}
             context['knowledge_version']=doc['pins']
         from runtime.memory import bounded_context, knowledge_pin
-        with self.session.runtime.store.transaction(write=False) as db:
-            memory_run=self.session.current(db)
         memory=self.session.runtime.working_memory.view(memory_run,self.session.workflow,task=task,dependencies=context['dependency_results'],permitted_tools=[task['selected_tool_id']] if task['selected_tool_id'] else [])
         memory.pop('dependency_outputs',None)  # Already supplied exactly once above.
         context['working_memory']=bounded_context(memory)

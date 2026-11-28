@@ -73,7 +73,7 @@ def sqlite_category(exc):
 
 
 class WorkflowStore:
-    def __init__(self, path, *, busy_timeout_ms=None):
+    def __init__(self, path, *, busy_timeout_ms=None, require_existing=False, expected_path=None):
         self.busy_timeout_ms = int(os.getenv('BUILDER_DATABASE_BUSY_TIMEOUT_MS', '3000')) if busy_timeout_ms is None else busy_timeout_ms
         if type(self.busy_timeout_ms) is not int or not 0 <= self.busy_timeout_ms <= 30000:
             raise ValueError('Database busy timeout must be between 0 and 30000 milliseconds.')
@@ -81,14 +81,32 @@ class WorkflowStore:
                         'lock_wait_seconds':0.0,'transaction_seconds':0.0}
         self.metrics_lock = Lock()
         self.path = str(path)
+        self.require_existing = require_existing
+        if not self.path.startswith(('postgresql://', 'postgres://')):
+            candidate = Path(path)
+            if require_existing or expected_path is not None:
+                if not candidate.is_absolute() or expected_path is None or candidate.resolve() != Path(expected_path).resolve():
+                    raise ValueError('Explicit absolute database path must match the approved persistence path.')
+                if not candidate.is_file():
+                    raise ValueError('Approved persistence database is missing; refusing initialization.')
+                with sqlite3.connect(candidate.resolve().as_uri() + '?mode=ro', uri=True) as validation:
+                    tables = {r[0] for r in validation.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if not {'builder_schema_migrations', 'revisions', 'runtime_runs'} <= tables:
+                        raise ValueError('Approved persistence schema is missing; refusing initialization.')
+            self.path = str(candidate.resolve())
         self.database = None
         if self.path.startswith(('postgresql://','postgres://')):
             from .postgres import PostgresDatabase
             self.database = PostgresDatabase(self.path,self.busy_timeout_ms)
         else:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000) as db:
+            with self._connect() as db:
                 db.execute('PRAGMA journal_mode=WAL')
+        from shared.operational_logging import log_event
+        log_event(logging.getLogger(__name__), 'database.configuration.validated', status='ready',
+                  component='postgresql' if self.database else 'sqlite',
+                  database_identity=self.path if self.database is None else 'configured-postgresql',
+                  require_existing=require_existing)
         with self.transaction() as db:
             db.execute('CREATE TABLE IF NOT EXISTS builder_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
             version=db.execute('SELECT COALESCE(MAX(version),0) FROM builder_schema_migrations').fetchone()[0]
@@ -99,6 +117,10 @@ class WorkflowStore:
             db.execute('CREATE TABLE IF NOT EXISTS workspace_settings (workspace TEXT, key TEXT, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(workspace, key))')
             db.execute('CREATE TABLE IF NOT EXISTS knowledge_sources (workspace TEXT, source_id TEXT PRIMARY KEY, document TEXT NOT NULL, updated_at TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS governance_policies (workspace TEXT, policy_id TEXT PRIMARY KEY, document TEXT NOT NULL, updated_at TEXT NOT NULL)')
+
+    def _connect(self):
+        target = Path(self.path).as_uri() + '?mode=rw' if self.require_existing else self.path
+        return sqlite3.connect(target, uri=self.require_existing, timeout=self.busy_timeout_ms / 1000)
 
     @contextmanager
     def transaction(self, *, write=True):
@@ -119,7 +141,7 @@ class WorkflowStore:
                     self.metrics['transaction_seconds']+=time.monotonic()-started
                     if time.monotonic()-started>=1:self.metrics['slow_transactions']+=1
             return
-        db = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000)
+        db = self._connect()
         started = time.monotonic()
         category = None
         lock_wait=0
@@ -187,3 +209,21 @@ class WorkflowStore:
     def list(db, workspace):
         rows = db.execute('SELECT r.document FROM revisions r WHERE r.workspace=? AND r.version=(SELECT MAX(s.version) FROM revisions s WHERE s.workspace=r.workspace AND s.workflow_id=r.workflow_id) ORDER BY r.workflow_id', (workspace,)).fetchall()
         return [json.loads(row[0]) for row in rows]
+
+
+def configured_store(database, env, default, *, factory=WorkflowStore):
+    """Live releases pin persistence explicitly; ordinary disposable stores remain supported."""
+    from shared.operational_logging import log_event
+    try:
+        if env.get('BUILDER_DATABASE_REQUIRE_EXISTING', '0') not in {'0', '1'}:
+            raise ValueError('BUILDER_DATABASE_REQUIRE_EXISTING must be 0 or 1.')
+        strict = env.get('BUILDER_DATABASE_REQUIRE_EXISTING') == '1' or env.get('BUILDER_ENVIRONMENT') == 'production'
+        selected = database or env.get('BUILDER_DATABASE_URL')
+        if strict and not selected:
+            raise ValueError('Live persistence requires explicit BUILDER_DATABASE_URL.')
+        return factory(selected or default, require_existing=strict,
+                       expected_path=env.get('BUILDER_DATABASE_EXPECTED_PATH') if strict else None)
+    except (ValueError, sqlite3.DatabaseError):
+        log_event(logging.getLogger(__name__), 'database.configuration.rejected', level=logging.ERROR,
+                  status='rejected', error_code='DATABASE_CONFIGURATION_INVALID')
+        raise

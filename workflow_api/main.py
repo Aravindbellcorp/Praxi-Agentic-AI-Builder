@@ -11,7 +11,7 @@ import json
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from .service import ApiFailure, WorkflowService
-from .storage import WorkflowStore
+from .storage import WorkflowStore, configured_store
 from .registry_adapter import load_registry_config
 from .security import origins, deployment_mode, request_correlation, planning_deadline
 from contextvars import ContextVar
@@ -46,7 +46,7 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
     if service is None and configuration:
         adapter, extra_permissions, extra_scopes = load_registry_config(configuration,
             expected_workspace=isolation.subject['workspace_id'] if isolation else 'local-workspace')
-    workflow_service = service or WorkflowService(WorkflowStore(database or os.getenv('BUILDER_DATABASE_URL') or ROOT / '.local/workflows.sqlite3'), registry_adapter=adapter,
+    workflow_service = service or WorkflowService(configured_store(database, {**(google_oauth_config or dict(os.environ)), 'BUILDER_ENVIRONMENT': mode}, ROOT / '.local/workflows.sqlite3', factory=WorkflowStore), registry_adapter=adapter,
                                                   lifecycle_adapter=lifecycle_adapter, trigger_secrets=trigger_secrets)
     if isolation and Path(workflow_service.store.path).resolve() != isolation.database:
         raise ValueError('The service store must match the provisioned Simpsons database.')
@@ -55,6 +55,12 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
         from runtime import RuntimeService
         from runtime.graph import GraphRunner
         workflow_service.runtime_runner = workflow_service.runtime_runner or GraphRunner(RuntimeService(workflow_service))
+    if workflow_service.runtime_runner is not None:
+        from runtime.observability import configured_observer
+        runtime = workflow_service.runtime_runner.runtime
+        if runtime.observer is None:
+            runtime.observer, runtime.telemetry_health = configured_observer(
+                logging_env if logging_env is not None else dict(os.environ))
     if workflow_service.runtime_runner is not None:
         # Explicitly configured development admins may execute. Browser/client
         # data never changes these permissions, and builders stay view/edit only.
@@ -117,6 +123,11 @@ def create_app(service=None, dev_auth=None, roles=None, database=None, planning_
         app.state.investigation_jobs.stop()
         for worker in app.state.workers:
             worker.stop()
+        if getattr(app.state, "worker_supervisor", None):
+            app.state.worker_supervisor.stop()
+        if workflow_service.runtime_runner is not None:
+            from runtime.observability import shutdown_observer
+            shutdown_observer(workflow_service.runtime_runner.runtime.observer)
 
     def error(code, message, status):
         result = workflow_service.failure(request_reference.get() or f'req_{uuid4().hex}', ApiFailure(code, message, status))

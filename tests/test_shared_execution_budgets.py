@@ -33,30 +33,28 @@ def test_query_and_approval_waits_do_not_double_count_or_consume_agents():
 
 
 def test_hung_search_sdk_is_bounded_and_falls_back_without_live_calls(monkeypatch):
- import runtime.execution_control as control
- original=control.guarded_call;release=threading.Event();calls=[]
- class Fake:
-  def __enter__(self):return self
-  def __exit__(self,*args):pass
-  def text(self,*args,**kwargs):
-   calls.append(kwargs['backend'])
-   if kwargs['backend']=='auto':release.wait(1);raise TimeoutError('SDK advisory timeout ignored')
-   return [{'title':'Public evidence','href':'https://example.org/source','body':'Public snippet'}]
- monkeypatch.setattr('ddgs.DDGS',lambda **kwargs:Fake())
- # Scale down only the isolated test's time, keeping the actual bounded-call path.
- def bounded(check,invoke,**kwargs):
-  try:return original(check,invoke,**{**kwargs,'timeout':.05})
-  except RuntimeFailure:
-   release.set();time.sleep(.01);raise
- monkeypatch.setattr(control,'guarded_call',bounded)
- SupplierSearchConnector.next_search=0
- monkeypatch.setattr('runtime.supplier_search.time.sleep',lambda _:None)
- # Avoid rate-delay effects in the fixture.
+ import json, subprocess
+ import runtime.supplier_search as search
+ original=search.backend_search;calls=[];processes=[]
+ class Process:
+  stdin=stdout=SimpleNamespace(close=lambda:None)
+  def __init__(self):self.returncode=None;self.backend=None;self.killed=False
+  def communicate(self,input=None,**kwargs):
+   if input is not None:self.backend=json.loads(input)['backend'];calls.append(self.backend)
+   if self.backend=='bing_rss':raise subprocess.TimeoutExpired('isolated-worker',.01)
+   self.returncode=0
+   return json.dumps({'outcome':'success','rows':[{'title':'Public evidence','href':'https://example.org/source','body':'Public snippet'}]}),''
+  def poll(self):return self.returncode
+  def kill(self):self.killed=True;self.returncode=-9
+  def wait(self,**kwargs):return self.returncode
+ def launch(*args,**kwargs):
+  process=Process();processes.append(process);return process
+ monkeypatch.setattr(subprocess,'Popen',launch)
+ monkeypatch.setattr(search,'backend_search',lambda inputs,backend,deadline,diagnostic:original(inputs,backend,min(deadline,time.monotonic()+.05),diagnostic))
  class Search(SupplierSearchConnector):search_lock=threading.Lock();next_search=0
- try:
-  result=Search(SEARCH).execute(None,dict(query='public engine smoke guidance',region='in-en',max_results=3),'test',time.monotonic()+30)
- finally:release.set()
- assert result['results'][0]['url']=='https://example.org/source' and calls[:2]==['auto','bing']
+ result=Search(SEARCH).execute(None,dict(query='public engine smoke guidance',region='in-en',max_results=3),'test',time.monotonic()+5)
+ assert result['results'][0]['url']=='https://example.org/source' and calls[:2]==['bing_rss','yahoo']
+ assert processes[0].killed and processes[0].poll()==-9
 
 
 def test_generated_budgets_cover_every_tool_and_large_multistep_plan(connected):

@@ -199,7 +199,7 @@ class RuntimeService:
                 validator(workflow, auth, db)
             from shared.operational_logging import current_log_context
             run = dict(run_id='run_' + uuid4().hex, workflow_id=workflow['workflow_id'], workflow_version=workflow['version'],
-                       status='queued', approvals=[], state_version=0, effect_identity_version=2, timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
+                       status='queued', approvals=[], state_version=0, effect_identity_version=2, result_reference_version=1, timing_mode='active-v1', agent_timing_version=1, inactive_seconds=0, workflow_digest=digest(workflow), workspace_id=workspace, subject_id=subject,
                        inputs=deepcopy(payload.get('inputs', {})), outputs={}, node_states={}, edge_states={}, usage={},
                        created_at=self.clock(), correlation_id=current_log_context().get('correlation_id') or 'corr_' + uuid4().hex, trace_reference='trace_' + uuid4().hex,
                        request_id=request['request_id'], release_bound=allow_superseded)
@@ -587,6 +587,11 @@ class RuntimeService:
     def event(self, db, run, event_type, details):
         # Details are application-created metadata, never provider/input content.
         reject_secrets(details)
+        previous = db.execute('SELECT MAX(sequence) FROM runtime_events WHERE workspace=? AND run_id=?',
+                              (run['workspace_id'], run['run_id'])).fetchone()[0] or 0
+        details = {'event_schema_version': 1, 'scope_sequence': previous + 1,
+                   'step_id': details.get('step_id') or details.get('node_id'),
+                   'status': details.get('status') or event_type.rsplit('.', 1)[-1], **details}
         invocation_id = details.get('invocation_id')
         if event_type in {'node.completed', 'node.failed'} and invocation_id:
             outcomes = run.setdefault('invocation_outcomes', {})
@@ -713,4 +718,5 @@ class RuntimeService:
         observer_health=self.observer.diagnostics() if callable(getattr(self.observer,'diagnostics',None)) else {}
         return dict(run_counts=counts,stale_leases=stale,unconfirmed_effects=effects,retry_events=retries,
             persistence_engine='postgresql' if self.store.database is not None else 'sqlite',
+            process_metrics_scope='process', database_metrics=dict(getattr(self.store,'metrics',{})),
             telemetry=dict(getattr(self,'telemetry_health',{}),pending_durable_events=pending,**observer_health))

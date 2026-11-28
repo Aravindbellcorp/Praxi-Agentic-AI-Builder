@@ -14,7 +14,7 @@ def generated(f,queries,change):
     def select(goal,context):
         proposal=deepcopy(provider(goal,context));change(proposal,len(seen))
         return proposal
-    f.general.planner.provider=SimpleNamespace(plan_actions=select)
+    f.general.planner.provider=SimpleNamespace(plan_actions=select, review_requirements=f.general.planner.provider.review_requirements)
     return jobs,seen,body
 
 
