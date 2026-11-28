@@ -6,8 +6,11 @@ import re
 def email_html(body):
     headings={'Purchasing priority briefing','At a glance','Restock priorities','Watchlist — no confirmed shortage',
               'Market context','Method and coverage','Open the full report','Review meeting'}
+    def anchor(part):
+        url = part.rstrip('.')
+        return '<a style="color:#2563eb;word-break:break-word" href="'+escape(url,quote=True)+'">'+escape(url)+'</a>'+escape(part[len(url):])
     def linked(text):
-        return ''.join('<a style="color:#2563eb;word-break:break-word" href="'+escape(part,quote=True)+'">'+escape(part)+'</a>'
+        return ''.join(anchor(part)
                        if re.fullmatch(r'https?://[^\s<>"\']+',part) else escape(part)
                        for part in re.split(r'(https?://[^\s<>"\']+)',text))
     sections=[]

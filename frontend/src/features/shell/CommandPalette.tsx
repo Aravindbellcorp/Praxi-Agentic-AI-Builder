@@ -4,11 +4,13 @@ import { useEffect } from "react";
 import { Database, Bot, BookOpen, History, Inbox, LayoutGrid, Plug, Plus, Settings, ShieldCheck, Store, Workflow as WfIcon } from "lucide-react";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useMesh } from "@/domain/store";
+import { useBackend } from "@/api/state";
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const navigate = useNavigate();
   const workflows = useMesh((s) => s.workflows);
   const agents = useMesh((s) => s.agents);
+  const subway = useBackend((s) => s.session?.auth.subject.workspace_id === "client-subway");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -28,7 +30,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <CommandInput placeholder="Search workflows, agents, or actions…" />
+      <CommandInput placeholder={subway ? "Search workflows or actions…" : "Search workflows, agents, or actions…"} />
       <CommandList>
         <CommandEmpty>No results.</CommandEmpty>
         <CommandGroup heading="Actions">
@@ -39,13 +41,13 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         <CommandGroup heading="Navigate">
           <CommandItem onSelect={() => go(() => navigate({ to: "/app" }))}><LayoutGrid className="mr-2 h-4 w-4" /> Overview</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/workflows" }))}><WfIcon className="mr-2 h-4 w-4" /> Workflows</CommandItem>
-          <CommandItem onSelect={() => go(() => navigate({ to: "/app/agents" }))}><Bot className="mr-2 h-4 w-4" /> Agents</CommandItem>
+          {subway ? <CommandItem onSelect={() => go(() => navigate({ to: "/app/runs" }))}><History className="mr-2 h-4 w-4" /> Runs</CommandItem> : <CommandItem onSelect={() => go(() => navigate({ to: "/app/agents" }))}><Bot className="mr-2 h-4 w-4" /> Agents</CommandItem>}
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/marketplace" }))}><Store className="mr-2 h-4 w-4" /> Marketplace</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/integrations" }))}><Plug className="mr-2 h-4 w-4" /> Integrations</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/data-intelligence" }))}><Database className="mr-2 h-4 w-4" /> Data Intelligence</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/knowledge" }))}><BookOpen className="mr-2 h-4 w-4" /> Knowledge</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/approvals" }))}><Inbox className="mr-2 h-4 w-4" /> Approvals</CommandItem>
-          <CommandItem onSelect={() => go(() => navigate({ to: "/app/runs" }))}><History className="mr-2 h-4 w-4" /> Runs</CommandItem>
+          {!subway && <CommandItem onSelect={() => go(() => navigate({ to: "/app/runs" }))}><History className="mr-2 h-4 w-4" /> Runs</CommandItem>}
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/governance" }))}><ShieldCheck className="mr-2 h-4 w-4" /> Governance</CommandItem>
           <CommandItem onSelect={() => go(() => navigate({ to: "/app/settings" }))}><Settings className="mr-2 h-4 w-4" /> Settings</CommandItem>
         </CommandGroup>
@@ -58,7 +60,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             ))}
           </CommandGroup>
         )}
-        {agents.length > 0 && (
+        {!subway && agents.length > 0 && (
           <CommandGroup heading="Agents">
             {agents.map((a) => (
               <CommandItem key={a.id} value={`agent ${a.name} ${a.id}`} onSelect={() => go(() => navigate({ to: "/app/agents", search: { agent: a.id } }))}>

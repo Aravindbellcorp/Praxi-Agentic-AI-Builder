@@ -695,7 +695,7 @@ export class WorkflowClient {
   }
 
   async runs(filters: {limit?:number;cursor?:string|undefined;workflow_id?:string;status?:string;from_date?:string;to_date?:string;pending_only?:boolean;search?:string;sort?:string} = {}) {
-    const schema = CollectionSchema.extend({ items: z.array(runData.shape.run), ...metadata });
+    const schema = CollectionSchema.extend({ items: z.array(runData.shape.run), status_breakdown: z.record(z.string(), z.number().int().nonnegative()).optional(), ...metadata });
     const result = schema.safeParse(await this.read(`runs${queryString(filters)}`));
     if (!result.success) return fail("INVALID_API_DATA", "The run collection response is invalid.");
     return result.data;

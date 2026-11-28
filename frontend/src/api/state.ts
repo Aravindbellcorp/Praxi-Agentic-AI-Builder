@@ -72,6 +72,12 @@ export const useBackend = create<BackendState>((set, get) => ({
       try {
         const session = await api.session();
         set({ session, status: "connected", error: null });
+        // Subway Runs needs only the session to fetch its small first page.
+        // Give that read/render priority over the unrelated startup catalog.
+        if (typeof window !== "undefined" && window.location.pathname === "/app/runs" && session.auth.subject.workspace_id === "client-subway") {
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          if (get().session !== session) return;
+        }
         const results = await Promise.allSettled([api.request("list_workflows", {}), api.request("list_tools", {}), api.overview()]);
         const workflows = results[0];
         const tools = results[1];

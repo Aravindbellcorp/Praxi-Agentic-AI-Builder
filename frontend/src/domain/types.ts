@@ -175,6 +175,7 @@ export interface MarketplaceAsset {
   dependencies: string[];
   /** workflow: template id; tool: connector id */
   ref?: string | undefined;
+  savedWorkflow?: { compositionId: string; workflowId: string; version: number; steps: number; outputs: string[] } | undefined;
   agent?: { name: string; role: string; purpose: string; instructions: string; modelId: string; tools: string[]; knowledge: string[] } | undefined;
   guardrails?: Partial<{ piiRedaction: boolean; injectionDetection: boolean; outputValidation: boolean }> | undefined;
   orgOwned?: boolean | undefined;

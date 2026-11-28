@@ -5,7 +5,7 @@ import { displayText } from "@/lib/display-text";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type ApprovalRecord, type RunRecord } from "@/api/client";
 import { useBackend } from "@/api/state";
-import { useRunFeed } from "./useRunFeed";
+import { sharedRead, useRunFeed } from "./useRunFeed";
 import { unsafeText } from "@/api/feedback";
 import { ApiFeedback } from "@/features/workflows/ApiFeedback";
 import { StatusPill } from "@/features/shell/StatusPill";
@@ -137,9 +137,13 @@ export function ApprovalControl({
 export function ServerRunView({
   approvalsOnly = false,
   summaryStatus,
+  pageSize = 50,
+  onListReady,
 }: {
   approvalsOnly?: boolean;
   summaryStatus?: string;
+  pageSize?: number;
+  onListReady?: (counts?: Record<string, number>) => void;
 }) {
   const backend = useBackend();
   const [runId, setRunId] = useState("");
@@ -193,6 +197,7 @@ export function ServerRunView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend.status, backend.session?.runtime_available]);
   const canViewRuns = backend.can("runs.view");
+  const runScope = JSON.stringify(backend.session?.auth.subject);
   useEffect(() => {
     if (backend.status !== "connected" || !canViewRuns) return;
     let cancelled = false;
@@ -200,20 +205,24 @@ export function ServerRunView({
     setListLoading(true);
     const refresh = async () => {
       try {
-        const collection = await api.runs({
+        const options = {
           ...filters,
-          limit: 50,
+          limit: pageSize,
           cursor,
           pending_only: approvalsOnly,
-        });
+        };
+        const collection = await sharedRead(`run-list:${runScope}:${JSON.stringify(options)}`, () => api.runs(options));
         if (!cancelled) {
           setAvailableRuns(collection.items);
           setNext(collection.next_cursor ?? null);
           setError(null);
+          onListReady?.(collection.status_breakdown);
         }
       } catch (caught) {
-        if (!cancelled)
+        if (!cancelled) {
           setError(caught instanceof ApiError ? caught : new Error("Unable to load server runs."));
+          onListReady?.();
+        }
       } finally {
         if (!cancelled) setListLoading(false);
         if (!cancelled) timer = setTimeout(() => void refresh(), 15000);
@@ -224,7 +233,7 @@ export function ServerRunView({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [approvalsOnly, backend.status, canViewRuns, filters, cursor]);
+  }, [approvalsOnly, backend.status, canViewRuns, filters, cursor, pageSize, onListReady, runScope]);
   if (!backend.session?.runtime_available)
     return (
       <p className="rounded-2xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
@@ -342,7 +351,7 @@ export function ServerRunView({
         className="overflow-x-auto rounded-xl border"
         aria-label={approvalsOnly ? "Pending approvals" : "Recent runs"}
       >
-        {listLoading && (
+        {listLoading && availableRuns.length === 0 && (
           <p role="status" className="p-4 text-sm">
             Loading runs…
           </p>

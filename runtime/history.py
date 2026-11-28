@@ -124,6 +124,11 @@ def runs(runtime, auth, limit=100, status=None, cursor=None, workflow_id=None, f
         clauses.append("(instr(lower(workflow_id),lower(?))>0 OR EXISTS(SELECT 1 FROM revisions v WHERE v.workspace=runtime_runs.workspace AND v.workflow_id=runtime_runs.workflow_id AND v.version=CAST(json_extract(runtime_runs.document,'$.workflow_version') AS INTEGER) AND instr(lower(json_extract(v.document,'$.name')),lower(?))>0))")
         values.extend([search,search])
     base = ' AND '.join(clauses)
+    if auth['subject']['workspace_id'] == 'client-subway' and getattr(runtime.store, 'database', None) is None:
+        from .run_summaries import page
+        summary = page(runtime, auth, limit, status, cursor, workflow_id, from_date, to_date, pending_only, search, sort)
+        if summary is not None:
+            return summary
     with runtime.store.transaction(write=False) as db:
         total = db.execute('SELECT COUNT(*) FROM runtime_runs WHERE ' + base, values).fetchone()[0]
         if cursor is not None:

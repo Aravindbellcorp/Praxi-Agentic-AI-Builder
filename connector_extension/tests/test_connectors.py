@@ -168,12 +168,17 @@ class ConnectorTests(unittest.TestCase):
         transport = FakeTransport(self.message(), {'data': base64.urlsafe_b64encode(b'%PDF').decode()}, {'id': 'sent_1', 'threadId': 'new_thread'})
         attachment = self.mail('attachment', transport).invoke(grant('extension_mail_attachment'), {'message_id': 'msg_1', 'attachment_id': 'att_1'}, 'read')
         self.assertEqual(attachment['size'], 4); self.assertNotIn('data', attachment)
-        inputs = {'to': 'vendor@example.com', 'subject': 'RFQ', 'body': 'Please quote.', 'attachments': [{k: attachment[k] for k in ['artifact_id', 'filename', 'mime_type']}]}
+        report_url = 'https://docs.google.com/spreadsheets/d/test-sheet/edit'
+        inputs = {'to': 'vendor@example.com', 'subject': 'RFQ', 'body': 'Please quote. Report: ' + report_url + '.', 'attachments': [{k: attachment[k] for k in ['artifact_id', 'filename', 'mime_type']}]}
         self.mail('send', transport).invoke(grant('extension_mail_send'), inputs, 'send')
         encoded = transport.calls[-1]['body']['raw']
         parsed = message_from_bytes(base64.urlsafe_b64decode(encoded), policy=default)
         self.assertEqual(next(parsed.iter_attachments()).get_payload(decode=True), b'%PDF')
         self.assertEqual(parsed['To'], 'vendor@example.com')
+        self.assertEqual(parsed.get_body(preferencelist=('plain',)).get_content().strip(), inputs['body'])
+        rendered = parsed.get_body(preferencelist=('html',)).get_content()
+        self.assertIn('href="' + report_url + '"', rendered)
+        self.assertIn('>' + report_url + '</a>.', rendered)
 
     def test_long_attachment_ids_download_and_invalid_ids_fail_before_requests(self):
         for size in (404, 4096):

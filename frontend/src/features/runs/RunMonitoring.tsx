@@ -8,17 +8,25 @@ type Monitoring = Awaited<ReturnType<typeof api.monitoring>>;
 export function RunMonitoring({
   children,
   onStatus,
+  enabled = true,
+  onDemand = false,
+  summaryCounts,
 }: {
   children?: ReactNode;
   onStatus?: (status: string) => void;
+  enabled?: boolean;
+  onDemand?: boolean;
+  summaryCounts?: Record<string, number> | undefined;
 }) {
   const [data, setData] = useState<Monitoring | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [requested, setRequested] = useState(false);
   const [cursor, setCursor] = useState<{
     source_cursor?: string | undefined;
     policy_cursor?: string | undefined;
   }>({});
   useEffect(() => {
+    if (!enabled || (onDemand && !requested)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
@@ -40,7 +48,13 @@ export function RunMonitoring({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cursor]);
+  }, [cursor, enabled, onDemand, requested]);
+  const breakdown = summaryCounts ?? data?.status_breakdown;
+  const totals = summaryCounts ? {
+    total: Object.values(summaryCounts).reduce((sum, count) => sum + count, 0),
+    active: ["queued", "running", "paused_for_approval"].reduce((sum, status) => sum + (summaryCounts[status] ?? 0), 0),
+    completed: summaryCounts["completed"] ?? 0,
+  } : data?.runs;
   return (
     <div className="space-y-6">
       <ApiFeedback error={error} />
@@ -51,16 +65,16 @@ export function RunMonitoring({
       )}
       <section aria-label="Run summary" className="grid grid-cols-2 gap-3 md:grid-cols-6">
         {[
-          ["Total runs", data?.runs.total],
-          ["Active", data?.runs.active],
-          ["Completed", data?.runs.completed],
-          ["Failed", data?.status_breakdown?.["failed"]],
-          ["Blocked", data?.status_breakdown?.["blocked"]],
+          ["Total runs", totals?.total],
+          ["Active", totals?.active],
+          ["Completed", totals?.completed],
+          ["Failed", breakdown?.["failed"]],
+          ["Blocked", breakdown?.["blocked"]],
           [
             "Needs attention",
-            data?.status_breakdown
+            breakdown
               ? ["failed", "blocked", "rejected"].reduce(
-                  (total, status) => total + (data.status_breakdown?.[status] ?? 0),
+                  (total, status) => total + (breakdown[status] ?? 0),
                   0,
                 )
               : undefined,
@@ -90,13 +104,13 @@ export function RunMonitoring({
           </button>
         ))}
       </section>
-      {!error && !data && (
+      {!error && !data && !summaryCounts && (
         <p role="status" className="text-xs text-muted-foreground">
           Loading run totals…
         </p>
       )}
       {children}
-      <details className="rounded-xl border border-border">
+      <details className="rounded-xl border border-border" onToggle={event => { if (onDemand && event.currentTarget.open) setRequested(true); }}>
         <summary className="cursor-pointer px-4 py-4 text-sm font-medium">
           Runtime monitoring
         </summary>

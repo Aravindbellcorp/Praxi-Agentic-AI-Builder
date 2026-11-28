@@ -83,6 +83,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const serverPending = useBackend((s) => Object.values(s.overview).reduce((total, item) => total + item.pending_approval_count, 0));
   const simpsons = useBackend((s) => s.session?.auth.subject.workspace_id === "client-simpsons");
   const subway = useBackend((s) => s.session?.auth.subject.workspace_id === "client-subway");
+  const navigation = subway ? NAV.map(group => ({ ...group, items: group.items.flatMap(item =>
+    item.to === "/app/agents" ? [{ to: "/app/runs", label: "Runs", icon: History, exact: false }]
+      : item.to === "/app/runs" ? [] : [item]) })) : NAV;
   const workspaceLabel = simpsons ? "Simpsons workspace" : subway ? "Subway workspace" : "Local workspace";
   const accountLabel = simpsons ? "Simpsons client" : subway ? "Subway client" : "engineering@bellcorpstudio.com";
   const pending = Math.max(localPending, serverPending);
@@ -101,7 +104,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </Link>
         </div>
         <nav className="flex-1 space-y-5 px-3 pt-3">
-          {NAV.map((g) => (
+          {navigation.map((g) => (
             <div key={g.group}>
               {!(collapsed || inBuilder) && <p className="mb-1.5 hidden lg:block px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{g.group}</p>}
               {g.items.map((it) => (
@@ -179,7 +182,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {ready ? children : <div className="mx-auto max-w-5xl space-y-4 p-6 md:p-10" aria-label="Loading workspace"><Skeleton className="h-9 w-72" /><Skeleton className="h-4 w-96 max-w-full" /><div className="grid gap-3 md:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div><Skeleton className="h-64" /></div>}
         </main>
         <nav className="flex border-t border-border md:hidden">
-          {NAV.flatMap((g) => [...g.items]).filter((it) => ["/app", "/app/workflows", "/app/agents", "/app/approvals", "/app/runs"].includes(it.to)).map((it) => (
+          {navigation.flatMap((g) => [...g.items]).filter((it) => ["/app", "/app/workflows", "/app/agents", "/app/approvals", "/app/runs"].includes(it.to)).map((it) => (
             <Link key={it.to} to={it.to} activeOptions={{ exact: it.exact }} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground" activeProps={{ className: "!text-primary" }}>
               <it.icon className="h-4 w-4" />{displayText(it.label)}
             </Link>
@@ -189,7 +192,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <Sheet open={more} onOpenChange={setMore}>
           <SheetContent side="bottom" className="max-h-[80vh] overflow-y-auto">
             <SheetHeader><SheetTitle>All pages</SheetTitle></SheetHeader>
-            {NAV.map((g) => (
+            {navigation.map((g) => (
               <div key={g.group} className="mt-3">
                 <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{g.group}</p>
                 <div className="grid grid-cols-2 gap-1">
