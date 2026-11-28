@@ -1385,7 +1385,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/shared.patch",
-      "patch_sha256": "97c39e36d62da9922952deb57d5e94efd8012731eac0c323e5f95cd70f067b5e"
+      "patch_sha256": "a7672c4c7e0cc6fcdc608b34b9ed89b3fb981cbdc171f8fe18ea15082c430608"
     },
     "simpsons": {
       "changed_paths": [
@@ -2214,7 +2214,7 @@
       },
       "kind": "backend",
       "patch": "deployment/variants/simpsons.patch",
-      "patch_sha256": "a3acb1f4f606a3e15991e8ee25acac141b3abfc46626570b409c690a38a1f728"
+      "patch_sha256": "911c0815b7216f95bce83fc12d3e3c04e22bd2326cf3c1a8115eb4502e1b8400"
     },
     "subway": {
       "changed_paths": [

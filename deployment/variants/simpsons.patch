@@ -9197,7 +9197,9 @@ deleted file mode 100644
 -    }
 -  },
 -  "pr_approval_records": 0
--}diff --git a/registry/service.py b/registry/service.py
+-}
+\ No newline at end of file
+diff --git a/registry/service.py b/registry/service.py
 --- a/registry/service.py
 +++ b/registry/service.py
 @@ -5,7 +5,6 @@
